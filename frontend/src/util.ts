@@ -23,7 +23,9 @@ export function formatBytes(n: number): string {
 
 /** "4.2 MB → 680 KB (−84%)" */
 export function sizeChange(before: number, after: number): string {
-  const pct = before > 0 ? Math.round(((after - before) / before) * 100) : 0;
+  let pct = before > 0 ? Math.round(((after - before) / before) * 100) : 0;
+  // A non-empty result never shrank by 100%.
+  if (pct === -100 && after > 0) pct = -99;
   const sign = pct > 0 ? "+" : pct < 0 ? "−" : "±";
   return `${formatBytes(before)} → ${formatBytes(after)} (${sign}${Math.abs(pct)}%)`;
 }

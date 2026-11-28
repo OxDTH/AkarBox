@@ -288,25 +288,25 @@ And for the project:
 | `crates/server/src/api.rs` | The HTTP endpoints | async/await, extractors, generics |
 | `crates/server/src/error.rs` | Errors → HTTP responses | implementing foreign traits |
 | `crates/desktop/src/main.rs` | Desktop app | threads, channels |
-| `frontend/src/` | The web UI (TypeScript + React, not Rust) | — |
+| `frontend/src/` | The web UI (TypeScript + React, not Rust) | not Rust |
 
 ### Which code implements which feature
 
 | Feature (upstream issue) | Where |
 |---|---|
 | Detect format from bytes (#3) | `sniff.rs`, `detect_format`, `/api/detect` |
-| Batch + Download all (#4) | `frontend/src/BatchView.tsx` |
-| Options: quality, size, bitrate (#5) | `options.rs`, `ffmpeg.rs`, `imagemagick.rs`, `frontend/src/OptionsPanel.tsx` |
+| Batch + Download all (#4) | `frontend/src/Converter.tsx` |
+| Options: quality, size, bitrate (#5) | `options.rs`, `ffmpeg.rs`, `imagemagick.rs`, `frontend/src/OptionsPanel.tsx` (the settings dialog) |
 | Multi-page PDF → ZIP (#6) | `imagemagick.rs` (`convert_pdf`), `registry.rs` (`zip_files`) |
-| PDF merge & split (#7) | `pdf.rs`, `api.rs` (`pdf_merge`, `pdf_split`), `frontend/src/PdfStudio.tsx` |
+| PDF merge & split (#7) | `pdf.rs`, `api.rs` (`pdf_merge`, `pdf_split`), `frontend/src/PdfTools.tsx` |
 | HEIC (#8) | `heif.rs` |
-| Paste from clipboard (#9) | `frontend/src/App.tsx` (`onPaste`) |
+| Paste from clipboard (#9) | `frontend/src/Converter.tsx` (`onPaste`) |
 | Compress in the same format (#10) | `same_format` edges, `Compression`, `ghostscript.rs`, `registry.rs` (`targets`) |
 | Camera RAW (#11) | `raw.rs`, RAW signatures in `sniff.rs`, `tests/fixtures/tiny.dng` |
 | GPU video encoding (#12) | `ffmpeg.rs` (`HwEncoder`, `probe`, fallback in `convert`) |
 | Image under N KB (#13) | `imagemagick.rs` (`fit_to_size`) |
 | PDF under N KB (#14) | `ghostscript.rs` (profile loop) |
-| New UI (#16) | `frontend/src/Home.tsx`, `SingleWorkspace.tsx`, `Preview.tsx`, `presets.ts`, `theme.ts` |
+| New UI (#16) | `frontend/src/App.tsx` (pages, formats table), `Converter.tsx` (file list), `FormatPicker.tsx`, `media.ts` (thumbnails, duration), `theme.ts`, `styles.css` |
 
 ---
 

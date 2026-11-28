@@ -1,0 +1,367 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { convert, detect, getTargets, type Format, type Info, type Options, type Target } from "./api";
+import { Modal, Progress, useFileDrop, useFilePicker } from "./components";
+import { FormatPicker } from "./FormatPicker";
+import { useMediaInfo } from "./media";
+import { groupsFor, hasOptions, OptionsFields } from "./OptionsPanel";
+import { formatBytes, newId, runLimited, saveBlob, sizeChange, zipBlobs } from "./util";
+
+/** How many files convert at the same time. */
+const PARALLEL = 2;
+
+interface Item {
+  id: string;
+  file: File;
+  format?: Format;
+  targets: Target[];
+  target: string | null;
+  options: Options;
+  status: "detecting" | "ready" | "working" | "done" | "error";
+  upload: number;
+  result?: { blob: Blob; url: string; fileName: string; size: number };
+  error?: string;
+}
+
+/** Settings for a converter that is embedded in another page (PDF tools). */
+export interface Preset {
+  /** Only accept these extensions in the file picker, e.g. ".pdf". */
+  accept?: string;
+  /** Select this output format automatically ("same" = compress). */
+  target?: string | "same";
+  /** Hide the "Convert to" button: the target is fixed. */
+  lockTarget?: boolean;
+  /** Text for the empty drop area. */
+  title: string;
+  hint: string;
+}
+
+/**
+ * The converter: an empty-state drop area, then a list of files, each with
+ * its own output format and settings, and one Convert button for all of them.
+ */
+export function Converter({ info, preset, withHero, acceptPaste }: { info: Info | null; preset?: Preset; withHero?: boolean; acceptPaste?: boolean }) {
+  const [items, setItems] = useState<Item[]>([]);
+  const [picking, setPicking] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [zipping, setZipping] = useState(false);
+  // "convert [from] to [to]" choice made before any file is added.
+  const [want, setWant] = useState<{ from: string; to: string }>({ from: "", to: "" });
+  const abort = useRef<AbortController | null>(null);
+
+  const update = (id: string, patch: Partial<Item>) => setItems((list) => list.map((it) => (it.id === id ? { ...it, ...patch } : it)));
+
+  function add(files: File[]) {
+    const wanted = preset?.target ?? (want.to || undefined);
+    const fresh: Item[] = files.map((file) => ({ id: newId(), file, targets: [], target: null, options: {}, status: "detecting", upload: 0 }));
+    setItems((list) => [...list, ...fresh]);
+    for (const item of fresh) {
+      detect(item.file)
+        .then(({ format, targets }) => {
+          const ext = wanted === "same" ? format.ext : wanted;
+          update(item.id, {
+            format,
+            targets,
+            target: targets.some((t) => t.format.ext === ext) ? ext! : null,
+            status: targets.length ? "ready" : "error",
+            error: targets.length ? undefined : `AkarBox can't convert ${format.name} files yet.`,
+          });
+        })
+        .catch((e: Error) => update(item.id, { status: "error", error: e.message }));
+    }
+  }
+
+  // Free download memory when the list goes away.
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  useEffect(() => () => itemsRef.current.forEach((it) => it.result && URL.revokeObjectURL(it.result.url)), []);
+
+  // Paste images (screenshots) from the clipboard.
+  useEffect(() => {
+    if (!acceptPaste) return;
+    function onPaste(e: ClipboardEvent) {
+      const images = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+      if (images.length === 0) return; // text and other content: leave it to the browser
+      e.preventDefault();
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+      add(images.map((f, i) => new File([f], `pasted-${stamp}${i ? `-${i + 1}` : ""}.${f.type.split("/")[1]?.replace("jpeg", "jpg") ?? "png"}`, { type: f.type })));
+    }
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  });
+
+  const accept = preset?.accept ?? (want.from ? "." + want.from : undefined);
+  const picker = useFilePicker(add, { accept });
+  const drop = useFileDrop(add);
+
+  function remove(id: string) {
+    const it = items.find((x) => x.id === id);
+    if (it?.result) URL.revokeObjectURL(it.result.url);
+    setItems((list) => list.filter((x) => x.id !== id));
+  }
+
+  function clear() {
+    abort.current?.abort();
+    items.forEach((it) => it.result && URL.revokeObjectURL(it.result.url));
+    setItems([]);
+  }
+
+  /** A changed format or setting makes an earlier result stale. */
+  function change(id: string, patch: Partial<Item>) {
+    const it = items.find((x) => x.id === id);
+    if (it?.result) URL.revokeObjectURL(it.result.url);
+    update(id, { ...patch, status: "ready", result: undefined, error: undefined });
+  }
+
+  async function run() {
+    const controller = new AbortController();
+    abort.current = controller;
+    const todo = items.filter((it) => it.target && it.targets.length && (it.status === "ready" || it.status === "error"));
+    await runLimited(todo, PARALLEL, async (it) => {
+      if (controller.signal.aborted) return;
+      update(it.id, { status: "working", upload: 0, error: undefined });
+      try {
+        const { blob, fileName } = await convert(it.file, it.target!, it.options, (upload) => update(it.id, { upload }), controller.signal);
+        update(it.id, { status: "done", result: { blob, fileName, size: blob.size, url: URL.createObjectURL(blob) } });
+      } catch (e) {
+        update(it.id, (e as Error).name === "AbortError" ? { status: "ready" } : { status: "error", error: (e as Error).message });
+      }
+    });
+  }
+
+  async function downloadAll() {
+    setZipping(true);
+    try {
+      const done = items.filter((it) => it.result).map((it) => ({ name: it.result!.fileName, blob: it.result!.blob }));
+      saveBlob(await zipBlobs(done), "akarbox-converted.zip");
+    } finally {
+      setZipping(false);
+    }
+  }
+
+  const working = items.some((it) => it.status === "working");
+  const pending = items.filter((it) => it.target && it.targets.length && (it.status === "ready" || it.status === "error")).length;
+  const needsFormat = items.filter((it) => it.status === "ready" && !it.target).length;
+  const done = items.filter((it) => it.status === "done").length;
+  const pickingItem = items.find((it) => it.id === picking);
+  const editingItem = items.find((it) => it.id === editing);
+
+  if (items.length === 0) {
+    return (
+      <section className={"drop frame" + (drop.over ? " over" : "") + (withHero ? " hero" : "")} {...drop.handlers} aria-label="Add files">
+        {picker.input}
+        {withHero ? (
+          <>
+            <h1>File converter</h1>
+            <p className="lead">
+              Convert audio, video, images, documents, ebooks and PDFs on your own server. Each upload is deleted as soon as its conversion finishes.
+            </p>
+            <ConvertLine info={info} want={want} setWant={setWant} />
+          </>
+        ) : (
+          <h2>{preset?.title}</h2>
+        )}
+        <div className="drop-actions">
+          <button className="button primary" onClick={picker.open}>
+            Select files
+          </button>
+          <span className="muted">
+            {withHero ? "or drop them here, or paste an image with Ctrl+V" : preset?.hint}
+          </span>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className={"queue frame" + (drop.over ? " over" : "")} {...drop.handlers} aria-label="Files to convert">
+      {picker.input}
+      <ul className="rows">
+        {items.map((it) => (
+          <Row
+            key={it.id}
+            item={it}
+            lockTarget={preset?.lockTarget}
+            onPick={() => setPicking(it.id)}
+            onSettings={() => setEditing(it.id)}
+            onRemove={() => remove(it.id)}
+          />
+        ))}
+      </ul>
+
+      <div className="queue-actions">
+        <button className="button" onClick={picker.open} disabled={working}>
+          Add more files
+        </button>
+        <span className="spacer" />
+        {!working && (
+          <button className="button quiet" onClick={clear}>
+            Clear list
+          </button>
+        )}
+        {done > 1 && (
+          <button className="button" onClick={downloadAll} disabled={zipping}>
+            {zipping ? "Zipping" : `Download all as ZIP`}
+          </button>
+        )}
+        {working ? (
+          <button className="button" onClick={() => abort.current?.abort()}>
+            Cancel
+          </button>
+        ) : (
+          <button className="button primary" onClick={run} disabled={pending === 0}>
+            {pending > 1 ? `Convert ${pending} files` : "Convert"}
+          </button>
+        )}
+      </div>
+      {needsFormat > 0 && !working && (
+        <p className="muted small hint-right">
+          Choose an output format for {needsFormat === 1 ? "the file" : `${needsFormat} files`} first.
+        </p>
+      )}
+
+      {pickingItem && (
+        <FormatPicker
+          open
+          onClose={() => setPicking(null)}
+          source={pickingItem.format}
+          targets={pickingItem.targets}
+          current={pickingItem.target}
+          onPick={(ext) => change(pickingItem.id, { target: ext })}
+        />
+      )}
+      {editingItem && (
+        <SettingsDialog
+          item={editingItem}
+          count={items.length}
+          onClose={() => setEditing(null)}
+          onChange={(options) => change(editingItem.id, { options })}
+          onApplyAll={() => {
+            items.forEach((it) => it.id !== editingItem.id && change(it.id, { options: editingItem.options }));
+            setEditing(null);
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+/** "convert [from] to [to]": pick a conversion before choosing files. */
+function ConvertLine({ info, want, setWant }: { info: Info | null; want: { from: string; to: string }; setWant: (w: { from: string; to: string }) => void }) {
+  const [targets, setTargets] = useState<Target[]>([]);
+  useEffect(() => {
+    setTargets([]);
+    if (want.from) getTargets(want.from).then(setTargets).catch(() => setTargets([]));
+  }, [want.from]);
+
+  const inputs = useMemo(() => (info?.formats ?? []).filter((f) => info?.inputs.includes(f.ext)), [info]);
+  if (!info) return null;
+
+  return (
+    <div className="convert-line">
+      <label htmlFor="want-from">convert</label>
+      <select id="want-from" value={want.from} onChange={(e) => setWant({ from: e.target.value, to: "" })}>
+        <option value="">any file</option>
+        {inputs.map((f) => (
+          <option key={f.ext} value={f.ext}>
+            {f.ext.toUpperCase()}
+          </option>
+        ))}
+      </select>
+      <label htmlFor="want-to">to</label>
+      <select id="want-to" value={want.to} disabled={!want.from} onChange={(e) => setWant({ ...want, to: e.target.value })}>
+        <option value="">{want.from ? "choose" : "pick a source first"}</option>
+        {targets.map((t) => (
+          <option key={t.format.ext} value={t.format.ext}>
+            {t.format.ext === want.from ? `${t.format.ext.toUpperCase()}, smaller` : t.format.ext.toUpperCase()}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function Row({ item, lockTarget, onPick, onSettings, onRemove }: { item: Item; lockTarget?: boolean; onPick: () => void; onSettings: () => void; onRemove: () => void }) {
+  const { thumb, meta } = useMediaInfo(item.file, item.format);
+  const target = item.targets.find((t) => t.format.ext === item.target);
+  const settings = hasOptions(groupsFor(item.format, target));
+  const busy = item.status === "working";
+  const same = item.target && item.target === item.format?.ext;
+
+  return (
+    <li className={"row" + (item.status === "done" ? " done" : "")}>
+      <div className="thumb" aria-hidden="true">
+        {thumb ? <img src={thumb} alt="" width={44} height={44} /> : <span className="code">{item.format?.ext ?? "…"}</span>}
+      </div>
+      <div className="row-main">
+        <span className="name">{item.file.name}</span>
+        <span className="muted small">
+          {item.result ? sizeChange(item.file.size, item.result.size) : [formatBytes(item.file.size), meta].filter(Boolean).join(" · ")}
+        </span>
+        {item.status === "error" && item.error && <span className="error-text small">{item.error}</span>}
+      </div>
+      <div className="row-controls">
+        {item.status === "detecting" && <span className="muted small">Reading file</span>}
+        {item.targets.length > 0 && !lockTarget && (
+          <button className="button select" onClick={onPick} disabled={busy} aria-label={`Output format for ${item.file.name}: ${item.target ?? "not chosen"}`}>
+            <span className="muted">{same ? "compress" : "to"}</span>
+            <span className="code">{item.target ?? "choose"}</span>
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M4 6l4 4 4-4" />
+            </svg>
+          </button>
+        )}
+        {settings && (
+          <button className="icon-button" onClick={onSettings} disabled={busy} aria-label={`Settings for ${item.file.name}`} title="Settings">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M2 4h7M12 4h2M2 12h2M7 12h7M9 2v4M4 10v4" />
+            </svg>
+          </button>
+        )}
+        {busy && <Progress upload={item.upload} label={false} />}
+        {item.status === "done" && item.result && (
+          <a className="button primary" href={item.result.url} download={item.result.fileName}>
+            Download
+          </a>
+        )}
+        <button className="icon-button" onClick={onRemove} disabled={busy} aria-label={`Remove ${item.file.name}`} title="Remove">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M3 3l10 10M13 3L3 13" />
+          </svg>
+        </button>
+      </div>
+    </li>
+  );
+}
+
+function SettingsDialog({ item, count, onClose, onChange, onApplyAll }: { item: Item; count: number; onClose: () => void; onChange: (o: Options) => void; onApplyAll: () => void }) {
+  const target = item.targets.find((t) => t.format.ext === item.target);
+  const groups = groupsFor(item.format, target);
+  const changed = Object.values(item.options).some((v) => v !== undefined && v !== false);
+  return (
+    <Modal open onClose={onClose} title={`Settings: ${item.format?.ext.toUpperCase()} to ${item.target?.toUpperCase()}`}>
+      <p className="muted small">{item.file.name}</p>
+      {target && (
+        <p className="muted small">
+          Route: {[target.plan.steps[0].from, ...target.plan.steps.map((s) => s.to)].join(" › ")} using {[...new Set(target.plan.steps.map((s) => s.converter))].join(", ")}
+        </p>
+      )}
+      <OptionsFields id={`opt-${item.id}`} groups={groups} options={item.options} onChange={onChange} />
+      <div className="modal-actions">
+        {changed && (
+          <button className="button quiet" onClick={() => onChange({})}>
+            Reset
+          </button>
+        )}
+        <span className="spacer" />
+        {count > 1 && (
+          <button className="button" onClick={onApplyAll}>
+            Use for all files
+          </button>
+        )}
+        <button className="button primary" onClick={onClose}>
+          Done
+        </button>
+      </div>
+    </Modal>
+  );
+}

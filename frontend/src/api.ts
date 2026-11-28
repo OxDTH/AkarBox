@@ -75,6 +75,9 @@ async function errorMessage(res: Response): Promise<string> {
 
 export const getInfo = () => fetch("/api/info").then((r) => json<Info>(r));
 
+export const getTargets = (ext: string) =>
+  fetch(`/api/targets/${encodeURIComponent(ext)}`).then((r) => json<Target[]>(r));
+
 /**
  * Ask the server what a file is. Only the first 4 KB are sent: the server
  * recognises formats from their first bytes ("magic numbers") and the name.

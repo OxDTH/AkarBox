@@ -29,9 +29,10 @@ So adding one converter makes new combinations possible with every other convert
 ## Features
 
 - **Convert anything to anything** that the installed tools can reach, chaining tools when needed
-- **A home screen that shows what this server can do**, with one-click presets like *HEIC → JPG* or *Compress PDF*
-- **Adaptive workspaces**: image previews with pixel size, audio and video players with duration, options that match the file
-- **Batch conversion**: drop many files, pick a format per file or one for all, then download everything as a `.zip`
+- **One simple flow**: pick "convert PNG to WebP" (or just drop files), choose an output format and settings per file, press Convert
+- **Batch conversion**: many files at once, then download everything as a `.zip`
+- **Knows what's installed**: the formats table and the format picker only show what this server can actually do
+- **File details before upload**: image thumbnails and pixel size, audio and video duration
 - **Paste a screenshot** with Ctrl+V / ⌘V
 - **Compress without changing format**: PDFs, images, video and audio, with Light / Balanced / Strong levels
 - **Hit a file-size limit**: "under 100 KB" for photos or "under 1 MB" for PDFs (for forms and email)

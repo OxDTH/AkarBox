@@ -1,171 +1,213 @@
-import { useCallback, useEffect, useState } from "react";
-import { getInfo, type Info, type Options } from "./api";
-import { BatchView, type Entry } from "./BatchView";
-import { DropZone, ErrorCard } from "./components";
-import { Home } from "./Home";
-import { PdfStudio } from "./PdfStudio";
-import type { PdfTab, Preset } from "./presets";
-import { SingleWorkspace } from "./SingleWorkspace";
+import { useEffect, useMemo, useState } from "react";
+import { getInfo, type Category, type Info } from "./api";
+import { Notice } from "./components";
+import { Converter } from "./Converter";
+import { PdfTools, type PdfTool } from "./PdfTools";
 import { useTheme, type Theme } from "./theme";
-import { isPdf, newId } from "./util";
+import { CATEGORY_LABELS } from "./util";
 
-type View =
-  | { kind: "home" }
-  | { kind: "files"; target?: string | "same"; options?: Options }
-  | { kind: "pdf"; tab: PdfTab };
+const REPO = "https://github.com/OxDTH/AkarBox";
+
+/** Views live in the URL hash so they can be bookmarked: #pdf-merge, #formats... */
+type Route = { view: "convert"; section?: "formats" | "server" } | { view: "pdf"; tool: PdfTool };
+
+function parse(hash: string): Route {
+  const h = hash.replace(/^#/, "");
+  if (h.startsWith("pdf")) {
+    const tool = h.slice(4) as PdfTool;
+    return { view: "pdf", tool: ["merge", "split", "compress", "images"].includes(tool) ? tool : "merge" };
+  }
+  if (h === "formats" || h === "server") return { view: "convert", section: h };
+  return { view: "convert" };
+}
 
 export default function App() {
   const [info, setInfo] = useState<Info | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [entries, setEntries] = useState<Entry[]>([]);
-  const [view, setView] = useState<View>({ kind: "home" });
-  // Bumped to remount the workspace when we start over with new files.
-  const [session, setSession] = useState(0);
+  const [route, setRoute] = useState<Route>(() => parse(location.hash));
   const [theme, nextTheme] = useTheme();
 
   useEffect(() => {
     getInfo().then(setInfo).catch((e: Error) => setError(e.message));
+    const onHash = () => setRoute(parse(location.hash));
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  const goHome = () => {
-    setEntries([]);
-    setView({ kind: "home" });
-    setSession((s) => s + 1);
-  };
-
-  const addFiles = useCallback((files: File[], preset?: Preset) => {
-    const fresh = files.map((file) => ({ id: newId(), file }));
-    setEntries((cur) => [...cur, ...fresh]);
-    setView((v) => {
-      if (preset) return { kind: "files", target: preset.to, options: preset.options };
-      if (v.kind === "home") {
-        // A single PDF opens PDF Studio; anything else opens the converter.
-        return files.length === 1 && isPdf(files[0]) ? { kind: "pdf", tab: "images" } : { kind: "files" };
-      }
-      return v;
-    });
-  }, []);
-
-  // Paste an image (e.g. a screenshot) from the clipboard anywhere on the page.
+  // Jump to a section on the converter page when its link is used.
   useEffect(() => {
-    function onPaste(e: ClipboardEvent) {
-      const images = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
-      if (images.length === 0) return; // plain text etc.: let the browser handle it
-      e.preventDefault();
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-      const named = images.map((f, i) => {
-        const ext = f.type.split("/")[1]?.replace("jpeg", "jpg") ?? "png";
-        return new File([f], `pasted-${stamp}${i ? `-${i + 1}` : ""}.${ext}`, { type: f.type });
-      });
-      if (view.kind === "pdf") setEntries([]);
-      addFiles(named);
-      if (view.kind === "pdf") setView({ kind: "files" });
-    }
-    window.addEventListener("paste", onPaste);
-    return () => window.removeEventListener("paste", onPaste);
-  }, [addFiles, view.kind]);
-
-  const removeEntry = (id: string) => {
-    const left = entries.filter((e) => e.id !== id);
-    setEntries(left);
-    if (left.length === 0) goHome();
-  };
+    if (route.view === "convert" && route.section) document.getElementById(route.section)?.scrollIntoView();
+  }, [route]);
 
   return (
     <div className="page">
-      <header className="header">
-        <button className="brand" onClick={goHome} aria-label="AkarBox home">
-          <img src="/favicon.svg" alt="" width={28} height={28} />
+      <a className="skip" href="#main">
+        Skip to content
+      </a>
+      <header className="header frame">
+        <a className="brand" href="#">
+          <Mark />
           <span>AkarBox</span>
+        </a>
+        <nav aria-label="Main">
+          <a href="#" aria-current={route.view === "convert" && !route.section ? "page" : undefined}>
+            Converter
+          </a>
+          <a href="#pdf-merge" aria-current={route.view === "pdf" ? "page" : undefined}>
+            PDF tools
+          </a>
+          <a href="#formats" aria-current={route.view === "convert" && route.section === "formats" ? "page" : undefined}>
+            Formats
+          </a>
+          <a href={REPO} target="_blank" rel="noreferrer">
+            GitHub
+          </a>
+        </nav>
+        <button className="icon-button" onClick={nextTheme} aria-label={`Colour theme: ${theme}. Change theme`} title={`Theme: ${theme}`}>
+          <ThemeIcon theme={theme} />
         </button>
-        <div className="row tight header-right">
-          <span className="muted small server-info">
-            {info
-              ? `v${info.version} · ${info.converters.length} tools${info.hardware_video ? ` · GPU: ${info.hardware_video}` : ""}`
-              : error
-                ? "offline"
-                : "connecting…"}
-          </span>
-          <button className="icon-button" onClick={nextTheme} aria-label={`Theme: ${theme}. Click to change.`} title={`Theme: ${theme}`}>
-            <ThemeIcon theme={theme} />
-          </button>
-        </div>
       </header>
 
-      <main className="main">
-        {error && <ErrorCard message={`Can't reach the AkarBox server: ${error}`} />}
+      <main id="main" className="main">
+        {error && <Notice kind="error">AkarBox can't reach its server ({error}). Check that the server is running, then reload.</Notice>}
 
-        {view.kind !== "home" && (
-          <button className="link back" onClick={goHome}>
-            ← All tools
-          </button>
-        )}
-
-        {view.kind === "home" && (
-          <Home
-            info={info}
-            onFiles={(f) => addFiles(f)}
-            onPreset={(p, f) => addFiles(f, p)}
-            onOpenPdf={(p) => setView({ kind: "pdf", tab: p?.pdfTab ?? "images" })}
-          />
-        )}
-
-        {view.kind === "pdf" && (
-          <PdfStudio key={session} initial={entries.filter((e) => isPdf(e.file))} initialTab={view.tab} pdfTools={info?.pdf_tools ?? false} />
-        )}
-
-        {view.kind === "files" && entries.length > 0 && (
+        {route.view === "convert" && (
           <>
-            <DropZone onFiles={(f) => addFiles(f)} multiple compact>
-              <span className="muted small">Drop, click or paste to add more files</span>
-            </DropZone>
-            {entries.length === 1 ? (
-              <SingleWorkspace
-                key={entries[0].id}
-                file={entries[0].file}
-                onRemove={goHome}
-                initialTarget={view.target}
-                initialOptions={view.options}
-              />
-            ) : (
-              <BatchView
-                key={session}
-                entries={entries}
-                onRemove={removeEntry}
-                onClear={goHome}
-                onMergePdfs={info?.pdf_tools ? () => setView({ kind: "pdf", tab: "merge" }) : undefined}
-                initialTarget={view.target}
-                initialOptions={view.options}
-              />
-            )}
+            <Converter info={info} withHero acceptPaste />
+            <FormatsTable info={info} />
+            <ServerFacts info={info} />
           </>
         )}
+        {route.view === "pdf" && <PdfTools info={info} tool={route.tool} onTool={(t) => (location.hash = `pdf-${t}`)} />}
       </main>
 
-      <footer className="footer muted small">Files are processed on this server and deleted right after conversion.</footer>
+      <footer className="footer muted small">
+        <span>AkarBox {info ? `v${info.version}` : ""}</span>
+        <span>
+          Open source, MIT licence.{" "}
+          <a href={REPO} target="_blank" rel="noreferrer">
+            Source code
+          </a>
+        </span>
+      </footer>
     </div>
   );
 }
 
+const ROWS: { label: string; match: (ext: string, c: Category) => boolean }[] = [
+  { label: "Images", match: (_, c) => c === "image" },
+  { label: "Audio", match: (_, c) => c === "audio" },
+  { label: "Video", match: (_, c) => c === "video" },
+  { label: "PDF", match: (e) => e === "pdf" },
+  { label: "Documents", match: (e, c) => c === "document" && e !== "pdf" },
+  { label: `${CATEGORY_LABELS.spreadsheet} and slides`, match: (_, c) => c === "spreadsheet" || c === "presentation" },
+  { label: "Ebooks", match: (_, c) => c === "ebook" },
+];
+
+/** What this server can read and write, straight from /api/info. */
+function FormatsTable({ info }: { info: Info | null }) {
+  const rows = useMemo(() => {
+    if (!info) return [];
+    return ROWS.map((r) => ({
+      label: r.label,
+      reads: info.formats.filter((f) => info.inputs.includes(f.ext) && r.match(f.ext, f.category)),
+      writes: info.formats.filter((f) => info.outputs.includes(f.ext) && r.match(f.ext, f.category)),
+    })).filter((r) => r.reads.length || r.writes.length);
+  }, [info]);
+
+  return (
+    <section id="formats" className="section" aria-labelledby="formats-title">
+      <h2 id="formats-title">Formats on this server</h2>
+      <p className="muted">
+        AkarBox chains tools when one can't do the job alone, so a Markdown file can become a PNG by way of Word and PDF. The list depends on which tools are installed.
+      </p>
+      {!info ? (
+        <p className="muted">Loading formats…</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="formats">
+            <thead>
+              <tr>
+                <th scope="col">Type</th>
+                <th scope="col">Converts from</th>
+                <th scope="col">Converts to</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.label}>
+                  <th scope="row">{r.label}</th>
+                  <td data-label="From">
+                    <Codes list={r.reads.map((f) => f.ext)} />
+                  </td>
+                  <td data-label="To">
+                    <Codes list={r.writes.map((f) => f.ext)} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Codes({ list }: { list: string[] }) {
+  if (!list.length) return <span className="muted">none</span>;
+  return <span className="codes">{list.join("  ")}</span>;
+}
+
+/** Facts about this installation: real values only. */
+function ServerFacts({ info }: { info: Info | null }) {
+  if (!info) return null;
+  return (
+    <section id="server" className="section" aria-labelledby="server-title">
+      <h2 id="server-title">This server</h2>
+      <dl className="facts">
+        <dt>Your files</dt>
+        <dd>Uploads go to a temporary folder on this machine and are deleted when the conversion finishes. AkarBox sends no analytics or telemetry.</dd>
+        <dt>Tools installed</dt>
+        <dd className="codes">{info.converters.join("  ")}</dd>
+        <dt>Video encoding</dt>
+        <dd>{info.hardware_video ? `GPU (${info.hardware_video}), with CPU fallback` : "CPU. Set AKARBOX_HWACCEL to use a GPU."}</dd>
+        <dt>PDF merge and page extraction</dt>
+        <dd>{info.pdf_tools ? "Available" : "Not available: install qpdf on the server."}</dd>
+      </dl>
+    </section>
+  );
+}
+
 function ThemeIcon({ theme }: { theme: Theme }) {
-  const common = { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round" as const, "aria-hidden": true };
   if (theme === "light")
     return (
-      <svg {...common}>
-        <circle cx="12" cy="12" r="4" />
-        <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="8" cy="8" r="3" />
+        <path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6L13 13M3 13l1.4-1.4M11.6 4.4L13 3" />
       </svg>
     );
   if (theme === "dark")
     return (
-      <svg {...common}>
-        <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M13.5 9.5A6 6 0 1 1 6.5 2.5a4.7 4.7 0 0 0 7 7z" />
       </svg>
     );
   return (
-    <svg {...common}>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" />
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="8" cy="8" r="6" />
+      <path d="M8 2v12" />
+      <path d="M8 2a6 6 0 0 1 0 12z" className="fill" />
+    </svg>
+  );
+}
+
+/** The AkarBox mark: two opposing arrows (one format in, another out). It uses
+ *  the text colour, so it follows the theme. */
+function Mark() {
+  return (
+    <svg className="mark" viewBox="0 0 64 64" width="24" height="24" aria-hidden="true">
+      <rect width="64" height="64" rx="4" fill="currentColor" />
+      <path d="M18 24h20l-6-6M46 40H26l6 6" fill="none" stroke="var(--bg)" strokeWidth="5" strokeLinecap="square" />
     </svg>
   );
 }
