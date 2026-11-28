@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { mergePdfs, splitPdf, type Info, type Result } from "./api";
-import { Notice, Progress, useFileDrop, useFilePicker } from "./components";
+import { DropBox, Notice, Progress, useFileDrop, useFilePicker } from "./components";
 import { Converter } from "./Converter";
 import { formatBytes, isPdf, newId, sizeChange } from "./util";
 
@@ -111,7 +111,7 @@ function usePdfInput(onPdfs: (files: File[]) => void, multiple: boolean) {
     const pdfs = files.filter(isPdf);
     if (pdfs.length) onPdfs(multiple ? pdfs : pdfs.slice(0, 1));
   };
-  return { rejected, picker: useFilePicker(take, { multiple, accept: ".pdf,application/pdf" }), drop: useFileDrop(take) };
+  return { rejected, take, picker: useFilePicker(take, { multiple, accept: ".pdf,application/pdf" }), drop: useFileDrop(take) };
 }
 
 function Merge() {
@@ -119,7 +119,7 @@ function Merge() {
   const [dragging, setDragging] = useState<number | null>(null);
   const job = useJob();
   const working = job.state.kind === "working";
-  const { rejected, picker, drop } = usePdfInput((files) => {
+  const { rejected, take, picker, drop } = usePdfInput((files) => {
     setPdfs((cur) => [...cur, ...files.map((file) => ({ id: newId(), file }))]);
     job.reset();
   }, true);
@@ -140,15 +140,7 @@ function Merge() {
       {picker.input}
       {rejected.length > 0 && <Notice kind="error">Skipped, not a PDF: {rejected.join(", ")}</Notice>}
       {pdfs.length === 0 ? (
-        <section className={"drop frame" + (drop.over ? " over" : "")} {...drop.handlers} aria-label="Add PDFs to merge">
-          <h2>Merge PDFs into one</h2>
-          <div className="drop-actions">
-            <button className="button primary" onClick={picker.open}>
-              Select PDFs
-            </button>
-            <span className="muted">or drop them here. You can reorder them next.</span>
-          </div>
-        </section>
+        <DropBox title="Merge PDFs into one" hint="Select two or more. You can put them in order next." button="Select PDFs" accept=".pdf,application/pdf" onFiles={take} />
       ) : (
         <section className={"queue frame" + (drop.over ? " over" : "")} {...drop.handlers} aria-label="PDFs to merge, in order">
           <ol className="rows">
@@ -225,7 +217,7 @@ function Split() {
   const [pages, setPages] = useState("");
   const job = useJob();
   const working = job.state.kind === "working";
-  const { rejected, picker, drop } = usePdfInput(([f]) => {
+  const { rejected, take, picker, drop } = usePdfInput(([f]) => {
     setFile(f);
     job.reset();
   }, false);
@@ -235,15 +227,7 @@ function Split() {
       {picker.input}
       {rejected.length > 0 && <Notice kind="error">{rejected[0]} isn't a PDF.</Notice>}
       {!file ? (
-        <section className={"drop frame" + (drop.over ? " over" : "")} {...drop.handlers} aria-label="Add a PDF">
-          <h2>Keep only the pages you need</h2>
-          <div className="drop-actions">
-            <button className="button primary" onClick={picker.open}>
-              Select a PDF
-            </button>
-            <span className="muted">or drop it here</span>
-          </div>
-        </section>
+        <DropBox title="Keep only the pages you need" hint="Select one PDF, then type the pages to keep." button="Select a PDF" accept=".pdf,application/pdf" multiple={false} onFiles={take} />
       ) : (
         <section className="queue frame" {...drop.handlers}>
           <div className="row">

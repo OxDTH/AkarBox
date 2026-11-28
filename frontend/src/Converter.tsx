@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convert, detect, getTargets, type Format, type Info, type Options, type Target } from "./api";
-import { Modal, Progress, useFileDrop, useFilePicker } from "./components";
-import { FormatPicker } from "./FormatPicker";
+import { DropBox, Modal, Progress, useFileDrop, useFilePicker } from "./components";
+import { choicesFromTargets, Dropdown, FormatPanel, FormatPicker, type Choice } from "./FormatPicker";
+import { Chevron, ConvertArrows, FileIcon } from "./icons";
 import { useMediaInfo } from "./media";
 import { groupsFor, hasOptions, OptionsFields } from "./OptionsPanel";
 import { formatBytes, newId, runLimited, saveBlob, sizeChange, zipBlobs } from "./util";
@@ -146,29 +147,31 @@ export function Converter({ info, preset, withHero, acceptPaste }: { info: Info 
   const editingItem = items.find((it) => it.id === editing);
 
   if (items.length === 0) {
+    const dropbox = (
+      <DropBox
+        title={preset ? preset.title : "Select your file to convert"}
+        hint={preset ? preset.hint : "or drop it here, or paste an image with Ctrl+V. Several files at once is fine."}
+        button="Select files"
+        accept={accept}
+        onFiles={add}
+      />
+    );
+    if (!withHero) return dropbox;
     return (
-      <section className={"drop frame" + (drop.over ? " over" : "") + (withHero ? " hero" : "")} {...drop.handlers} aria-label="Add files">
-        {picker.input}
-        {withHero ? (
-          <>
-            <h1>File converter</h1>
+      <div className="converter-start">
+        <section className="hero" aria-labelledby="hero-title">
+          <div className="hero-text">
+            <h1 id="hero-title">Convert any file</h1>
             <p className="lead">
-              Convert audio, video, images, documents, ebooks and PDFs on your own server. Each upload is deleted as soon as its conversion finishes.
+              Choose what to turn it into, drop the file, download the result.
+              {info && ` This server handles ${new Set([...info.inputs, ...info.outputs]).size} formats across documents, images, audio, video and ebooks,`}
+              {info ? " and" : ""} every upload is deleted as soon as its conversion finishes.
             </p>
-            <ConvertLine info={info} want={want} setWant={setWant} />
-          </>
-        ) : (
-          <h2>{preset?.title}</h2>
-        )}
-        <div className="drop-actions">
-          <button className="button primary" onClick={picker.open}>
-            Select files
-          </button>
-          <span className="muted">
-            {withHero ? "or drop them here, or paste an image with Ctrl+V" : preset?.hint}
-          </span>
-        </div>
-      </section>
+          </div>
+          <FormatPair info={info} want={want} setWant={setWant} />
+        </section>
+        {dropbox}
+      </div>
     );
   }
 
@@ -245,37 +248,77 @@ export function Converter({ info, preset, withHero, acceptPaste }: { info: Info 
   );
 }
 
-/** "convert [from] to [to]": pick a conversion before choosing files. */
-function ConvertLine({ info, want, setWant }: { info: Info | null; want: { from: string; to: string }; setWant: (w: { from: string; to: string }) => void }) {
+/** FROM and TO cards with a format dropdown each, like a converter's front page. */
+function FormatPair({ info, want, setWant }: { info: Info | null; want: { from: string; to: string }; setWant: (w: { from: string; to: string }) => void }) {
+  const [open, setOpen] = useState<"from" | "to" | null>(null);
   const [targets, setTargets] = useState<Target[]>([]);
   useEffect(() => {
     setTargets([]);
     if (want.from) getTargets(want.from).then(setTargets).catch(() => setTargets([]));
   }, [want.from]);
 
-  const inputs = useMemo(() => (info?.formats ?? []).filter((f) => info?.inputs.includes(f.ext)), [info]);
-  if (!info) return null;
+  const inputs: Choice[] = useMemo(() => (info?.formats ?? []).filter((f) => info?.inputs.includes(f.ext)), [info]);
+  const from = info?.formats.find((f) => f.ext === want.from);
+  const to = info?.formats.find((f) => f.ext === want.to);
+  const close = useCallback(() => setOpen(null), []);
+
+  const card = (side: "from" | "to", f: Format | undefined, placeholder: string, disabled = false) => (
+    <button
+      className={"format-card" + (side === "to" && f ? " chosen" : "")}
+      aria-expanded={open === side}
+      aria-label={`${side === "from" ? "Convert from" : "Convert to"}: ${f ? f.ext.toUpperCase() : placeholder}`}
+      disabled={disabled}
+      onClick={() => setOpen(open === side ? null : side)}
+    >
+      <FileIcon category={f?.ext === "pdf" ? "pdf" : f?.category} />
+      <span className="card-ext">{f ? f.ext.toUpperCase() : placeholder}</span>
+      <Chevron />
+    </button>
+  );
 
   return (
-    <div className="convert-line">
-      <label htmlFor="want-from">convert</label>
-      <select id="want-from" value={want.from} onChange={(e) => setWant({ from: e.target.value, to: "" })}>
-        <option value="">any file</option>
-        {inputs.map((f) => (
-          <option key={f.ext} value={f.ext}>
-            {f.ext.toUpperCase()}
-          </option>
-        ))}
-      </select>
-      <label htmlFor="want-to">to</label>
-      <select id="want-to" value={want.to} disabled={!want.from} onChange={(e) => setWant({ ...want, to: e.target.value })}>
-        <option value="">{want.from ? "choose" : "pick a source first"}</option>
-        {targets.map((t) => (
-          <option key={t.format.ext} value={t.format.ext}>
-            {t.format.ext === want.from ? `${t.format.ext.toUpperCase()}, smaller` : t.format.ext.toUpperCase()}
-          </option>
-        ))}
-      </select>
+    <div className="pair">
+      <div className="pair-slot">
+        {card("from", from, "ANY")}
+        {open === "from" && (
+          <Dropdown onClose={close}>
+            <FormatPanel
+              choices={inputs}
+              current={want.from || null}
+              onPick={(ext) => {
+                setWant({ from: ext, to: "" });
+                setOpen("to");
+              }}
+            />
+          </Dropdown>
+        )}
+      </div>
+      <div className="pair-link" aria-hidden="true">
+        <span className="pair-icon">
+          <ConvertArrows />
+        </span>
+        <span>to</span>
+      </div>
+      <div className="pair-slot">
+        {card("to", to, "…", !want.from)}
+        {open === "to" && from && (
+          <Dropdown onClose={close} align="end">
+            {targets.length === 0 ? (
+              <p className="muted small panel-loading">Loading formats</p>
+            ) : (
+              <FormatPanel
+                choices={choicesFromTargets(targets, from)}
+                current={want.to || null}
+                first={from.category}
+                onPick={(ext) => {
+                  setWant({ ...want, to: ext });
+                  setOpen(null);
+                }}
+              />
+            )}
+          </Dropdown>
+        )}
+      </div>
     </div>
   );
 }

@@ -306,7 +306,7 @@ And for the project:
 | GPU video encoding (#12) | `ffmpeg.rs` (`HwEncoder`, `probe`, fallback in `convert`) |
 | Image under N KB (#13) | `imagemagick.rs` (`fit_to_size`) |
 | PDF under N KB (#14) | `ghostscript.rs` (profile loop) |
-| New UI (#16) | `frontend/src/App.tsx` (pages, formats table), `Converter.tsx` (file list), `FormatPicker.tsx`, `media.ts` (thumbnails, duration), `theme.ts`, `styles.css` |
+| New UI (#16) | `frontend/src/App.tsx` (pages, formats table), `Converter.tsx` (hero FROM/TO cards and file list), `FormatPicker.tsx` (format dropdown), `icons.tsx`, `media.ts` (thumbnails, duration), `theme.ts`, `styles.css` |
 
 ---
 

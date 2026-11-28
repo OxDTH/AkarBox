@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { UploadIcon } from "./icons";
 
 /** Drag-and-drop handlers for any element, plus a "files are over me" flag. */
 export function useFileDrop(onFiles: (files: File[]) => void, disabled = false) {
@@ -98,5 +99,28 @@ export function Modal({ open, onClose, title, children, wide }: { open: boolean;
         {open && children}
       </div>
     </dialog>
+  );
+}
+
+/** The big "Select your file" box: an upload icon, a title, a button, and drop support. */
+export function DropBox({ title, hint, button, onFiles, accept, multiple = true }: { title: string; hint: string; button: string; onFiles: (files: File[]) => void; accept?: string; multiple?: boolean }) {
+  const picker = useFilePicker(onFiles, { multiple, accept });
+  const drop = useFileDrop(onFiles);
+  return (
+    <section className={"dropbox frame" + (drop.over ? " over" : "")} {...drop.handlers} aria-label={title}>
+      {picker.input}
+      <UploadIcon />
+      <div className="dropbox-text">
+        <h2>{title}</h2>
+        <p className="muted">{hint}</p>
+      </div>
+      <button className="button primary large" onClick={picker.open}>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+          <path d="M4 1.75h5l3 3v9.5H4z" />
+          <path d="M8 7v5M5.5 9.5h5" />
+        </svg>
+        {button}
+      </button>
+    </section>
   );
 }

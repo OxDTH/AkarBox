@@ -1,12 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getInfo, type Category, type Info } from "./api";
 import { Notice } from "./components";
 import { Converter } from "./Converter";
 import { PdfTools, type PdfTool } from "./PdfTools";
 import { useTheme, type Theme } from "./theme";
 import { CATEGORY_LABELS } from "./util";
-
-const REPO = "https://github.com/OxDTH/AkarBox";
 
 /** Views live in the URL hash so they can be bookmarked: #pdf-merge, #formats... */
 type Route = { view: "convert"; section?: "formats" | "server" } | { view: "pdf"; tool: PdfTool };
@@ -40,13 +38,15 @@ export default function App() {
   }, [route]);
 
   return (
+    <>
+    <MatrixBackground />
     <div className="page">
       <a className="skip" href="#main">
         Skip to content
       </a>
       <header className="header frame">
         <a className="brand" href="#">
-          <Mark />
+          <img src="/favicon.svg" alt="" width={28} height={28} />
           <span>AkarBox</span>
         </a>
         <nav aria-label="Main">
@@ -58,9 +58,6 @@ export default function App() {
           </a>
           <a href="#formats" aria-current={route.view === "convert" && route.section === "formats" ? "page" : undefined}>
             Formats
-          </a>
-          <a href={REPO} target="_blank" rel="noreferrer">
-            GitHub
           </a>
         </nav>
         <button className="icon-button" onClick={nextTheme} aria-label={`Colour theme: ${theme}. Change theme`} title={`Theme: ${theme}`}>
@@ -83,15 +80,43 @@ export default function App() {
 
       <footer className="footer muted small">
         <span>AkarBox {info ? `v${info.version}` : ""}</span>
-        <span>
-          Open source, MIT licence.{" "}
-          <a href={REPO} target="_blank" rel="noreferrer">
-            Source code
-          </a>
-        </span>
+        <span>Files are processed on this server and deleted after conversion.</span>
       </footer>
     </div>
+    </>
   );
+}
+
+/**
+ * A faint grid behind the page. Near the mouse pointer the lines get a little
+ * brighter. It only shows in the gaps between panels, never behind text. On
+ * touch screens, and for people who ask for reduced motion, it stays still.
+ */
+function MatrixBackground() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    const follow = matchMedia("(pointer: fine) and (prefers-reduced-motion: no-preference)");
+    if (!el || !follow.matches) return;
+    let frame = 0;
+    const move = (e: PointerEvent) => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        el.style.setProperty("--mx", `${e.clientX}px`);
+        el.style.setProperty("--my", `${e.clientY}px`);
+        el.classList.add("lit");
+      });
+    };
+    const leave = () => el.classList.remove("lit");
+    window.addEventListener("pointermove", move);
+    document.documentElement.addEventListener("pointerleave", leave);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("pointermove", move);
+      document.documentElement.removeEventListener("pointerleave", leave);
+    };
+  }, []);
+  return <div ref={ref} className="matrix" aria-hidden="true" />;
 }
 
 const ROWS: { label: string; match: (ext: string, c: Category) => boolean }[] = [
@@ -197,17 +222,6 @@ function ThemeIcon({ theme }: { theme: Theme }) {
       <circle cx="8" cy="8" r="6" />
       <path d="M8 2v12" />
       <path d="M8 2a6 6 0 0 1 0 12z" className="fill" />
-    </svg>
-  );
-}
-
-/** The AkarBox mark: two opposing arrows (one format in, another out). It uses
- *  the text colour, so it follows the theme. */
-function Mark() {
-  return (
-    <svg className="mark" viewBox="0 0 64 64" width="24" height="24" aria-hidden="true">
-      <rect width="64" height="64" rx="4" fill="currentColor" />
-      <path d="M18 24h20l-6-6M46 40H26l6 6" fill="none" stroke="var(--bg)" strokeWidth="5" strokeLinecap="square" />
     </svg>
   );
 }
