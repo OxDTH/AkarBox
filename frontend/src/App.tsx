@@ -3,11 +3,12 @@ import { getInfo, type Category, type Info } from "./api";
 import { Notice } from "./components";
 import { Converter } from "./Converter";
 import { PdfTools, type PdfTool } from "./PdfTools";
+import { Upscale } from "./Upscale";
 import { useTheme, type Theme } from "./theme";
 import { CATEGORY_LABELS } from "./util";
 
 /** Views live in the URL hash so they can be bookmarked: #pdf-merge, #formats... */
-type Route = { view: "convert"; section?: "formats" | "server" } | { view: "pdf"; tool: PdfTool };
+type Route = { view: "convert"; section?: "formats" | "server" } | { view: "pdf"; tool: PdfTool } | { view: "upscale" };
 
 function parse(hash: string): Route {
   const h = hash.replace(/^#/, "");
@@ -16,6 +17,7 @@ function parse(hash: string): Route {
     return { view: "pdf", tool: ["merge", "split", "compress", "images"].includes(tool) ? tool : "merge" };
   }
   if (h === "formats" || h === "server") return { view: "convert", section: h };
+  if (h === "upscale") return { view: "upscale" };
   return { view: "convert" };
 }
 
@@ -56,6 +58,11 @@ export default function App() {
           <a href="#pdf-merge" aria-current={route.view === "pdf" ? "page" : undefined}>
             PDF tools
           </a>
+          {info?.upscaler && (
+            <a href="#upscale" aria-current={route.view === "upscale" ? "page" : undefined}>
+              Upscale
+            </a>
+          )}
           <a href="#formats" aria-current={route.view === "convert" && route.section === "formats" ? "page" : undefined}>
             Formats
           </a>
@@ -75,6 +82,7 @@ export default function App() {
             <ServerFacts info={info} />
           </>
         )}
+        {route.view === "upscale" && <Upscale info={info} />}
         {route.view === "pdf" && <PdfTools info={info} tool={route.tool} onTool={(t) => (location.hash = `pdf-${t}`)} />}
       </main>
 
@@ -127,6 +135,7 @@ const ROWS: { label: string; match: (ext: string, c: Category) => boolean }[] = 
   { label: "Documents", match: (e, c) => c === "document" && e !== "pdf" },
   { label: `${CATEGORY_LABELS.spreadsheet} and slides`, match: (_, c) => c === "spreadsheet" || c === "presentation" },
   { label: "Ebooks", match: (_, c) => c === "ebook" },
+  { label: "Archives", match: (_, c) => c === "archive" },
 ];
 
 /** What this server can read and write, straight from /api/info. */
@@ -196,6 +205,8 @@ function ServerFacts({ info }: { info: Info | null }) {
         <dd className="codes">{info.converters.join("  ")}</dd>
         <dt>Video encoding</dt>
         <dd>{info.hardware_video ? `GPU (${info.hardware_video}), with CPU fallback` : "CPU. Set AKARBOX_HWACCEL to use a GPU."}</dd>
+        <dt>Upscaling</dt>
+        <dd>{info.upscaler === "realesrgan" ? "AI upscaling with Real-ESRGAN" : info.upscaler === "basic" ? "Basic (Lanczos and sharpening). Install Real-ESRGAN for AI upscaling." : "Not available: install ImageMagick."}</dd>
         <dt>PDF merge and page extraction</dt>
         <dd>{info.pdf_tools ? "Available" : "Not available: install qpdf on the server."}</dd>
       </dl>

@@ -13,6 +13,7 @@ export function FileIcon({ category, size = 28 }: { category?: Category | "pdf";
       {category === "pdf" && <path d="M8.75 17.5v-5h1.75a1.25 1.25 0 0 1 0 2.5H8.75M13.25 12.5v5M13.25 12.5h2.5M13.25 15h2" />}
       {category === "spreadsheet" && <path d="M8.5 11h7v6.5h-7zM8.5 14.25h7M12 11v6.5" />}
       {category === "presentation" && <path d="M8.5 11h7v4.5h-7zM12 15.5v2" />}
+      {category === "archive" && <path d="M11 3v2h1.5v2H11v2h1.5v2H11v2.5h2v4h-2z" />}
       {!category && <path d="M12 11v6M9 14h6" />}
     </svg>
   );

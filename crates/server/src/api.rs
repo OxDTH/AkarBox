@@ -29,6 +29,8 @@ pub struct Info {
     outputs: Vec<&'static str>,
     /// GPU video encoder in use (`"nvenc"`, `"vaapi"`...), if any.
     hardware_video: Option<&'static str>,
+    /// Upscaling engine: `"realesrgan"`, `"basic"` (ImageMagick), or none.
+    upscaler: Option<&'static str>,
 }
 
 pub async fn info(State(state): State<AppState>) -> Json<Info> {
@@ -40,6 +42,7 @@ pub async fn info(State(state): State<AppState>) -> Json<Info> {
         inputs: state.registry.input_formats(),
         outputs: state.registry.output_formats(),
         hardware_video: state.registry.hardware_video(),
+        upscaler: state.upscaler.engine(),
     })
 }
 
@@ -208,6 +211,88 @@ pub async fn pdf_split(
     ))
 }
 
+/// `POST /api/upscale`: multipart `file`, `scale` (`2` or `4`), `mode`
+/// (`photo` or `art`), optional `target` (output format, default: same as the
+/// input when it's a common web format, else PNG) and `options` (JSON).
+///
+/// The response carries `X-Original-Size` and `X-Upscaled-Size` headers
+/// (e.g. `640x480`) so the page can show the new dimensions.
+pub async fn upscale(
+    State(state): State<AppState>,
+    mut multipart: Multipart,
+) -> Result<Response, ApiError> {
+    use akarbox_core::upscale::{parse_scale, Mode};
+    if state.upscaler.engine().is_none() {
+        return Err(ApiError {
+            status: StatusCode::NOT_IMPLEMENTED,
+            message: "upscaling needs ImageMagick, which isn't installed on this server".into(),
+        });
+    }
+    let dir = tempfile::tempdir()?;
+    let (mut scale, mut mode, mut target, mut options, mut upload) =
+        (None, None, None, Options::default(), None);
+    while let Some(field) = multipart.next_field().await.map_err(bad_multipart)? {
+        match field.name() {
+            Some("scale") => {
+                scale = Some(parse_scale(&field.text().await.map_err(bad_multipart)?)?)
+            }
+            Some("mode") => mode = Some(Mode::parse(&field.text().await.map_err(bad_multipart)?)?),
+            Some("target") => {
+                target = Some(normalize_ext(&field.text().await.map_err(bad_multipart)?))
+            }
+            Some("options") => {
+                options = Options::from_json(&field.text().await.map_err(bad_multipart)?)?
+            }
+            Some("file") => upload = Some(save_upload(field, dir.path(), 0).await?),
+            _ => {}
+        }
+    }
+    let upload = upload.ok_or_else(|| ApiError::bad_request("missing `file` field"))?;
+    let scale = scale.ok_or_else(|| ApiError::bad_request("missing `scale` field (2 or 4)"))?;
+    let mode = mode.unwrap_or(Mode::Photo);
+    let from = upload.format()?;
+    if from.category != akarbox_core::Category::Image {
+        return Err(ApiError::bad_request(format!(
+            "{} is not an image",
+            upload.name
+        )));
+    }
+    let target = target.unwrap_or_else(|| {
+        if ["png", "jpg", "webp"].contains(&from.ext) {
+            from.ext.to_string()
+        } else {
+            "png".to_string()
+        }
+    });
+    if !["png", "jpg", "webp", "avif", "tiff", "bmp"].contains(&target.as_str()) {
+        return Err(ApiError::bad_request(format!(
+            "can't save an upscaled image as {target}"
+        )));
+    }
+
+    let _permit = state.jobs.acquire().await.expect("semaphore never closed");
+    let (registry, upscaler) = (state.registry.clone(), state.upscaler.clone());
+    let (input, ext, work) = (upload.path.clone(), from.ext, dir.path().join("work"));
+    let (bytes, result) = blocking(move || {
+        std::fs::create_dir_all(&work)?;
+        let out = upscaler.run(
+            &registry, &input, ext, &target, scale, mode, &options, &work,
+        )?;
+        Ok((std::fs::read(&out.path)?, out))
+    })
+    .await?;
+
+    let mut response = download(bytes, &format!("{}-{scale}x.{}", upload.stem(), result.ext));
+    let headers = response.headers_mut();
+    for (name, (w, h)) in [
+        ("x-original-size", result.before),
+        ("x-upscaled-size", result.after),
+    ] {
+        headers.insert(name, format!("{w}x{h}").parse().expect("ascii header"));
+    }
+    Ok(response)
+}
+
 // ---------------------------------------------------------------------------
 // Helpers shared by the handlers above.
 // ---------------------------------------------------------------------------
@@ -236,11 +321,8 @@ impl Upload {
 
     /// File name without extension, made safe for a download header.
     fn stem(&self) -> String {
-        let stem = FsPath::new(&self.name)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("");
-        safe_filename(stem)
+        // `file_stem` knows two-part extensions: "photos.tar.gz" -> "photos".
+        safe_filename(akarbox_core::file_stem(&self.name))
     }
 }
 

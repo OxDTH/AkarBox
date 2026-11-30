@@ -4,7 +4,8 @@
 //! any other user would (only `pub` items are visible). Each test skips itself
 //! when a tool it needs isn't installed, so `cargo test` works everywhere.
 
-use akarbox_core::converters::{Ffmpeg, HwEncoder};
+use akarbox_core::converters::{Archive, Ffmpeg, HwEncoder};
+use akarbox_core::upscale::{Mode, Upscaler};
 use akarbox_core::{detect_format, pdf, Compression, Options, Registry};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -371,4 +372,263 @@ fn video_compression_and_gpu_fallback() {
     let (out, ext, _w) = convert_with(&gpu, &input, "mp4", "mov", &Options::default());
     assert_eq!(ext, "mov");
     assert!(size(&out) > 0);
+}
+
+/// Build a small folder tree with spaces in names and a nested folder.
+fn sample_tree(dir: &Path) -> PathBuf {
+    let src = dir.join("src");
+    std::fs::create_dir_all(src.join("photos 2024/raw")).unwrap();
+    std::fs::write(src.join("photos 2024/raw/a b.txt"), "hello").unwrap();
+    std::fs::write(src.join("readme.md"), "# hi").unwrap();
+    src
+}
+
+fn listing(archive: &Path) -> Vec<String> {
+    let out = Command::new("bsdtar")
+        .arg("-tf")
+        .arg(archive)
+        .output()
+        .unwrap();
+    let mut names: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| l.trim_start_matches("./").trim_end_matches('/').to_string())
+        .filter(|l| !l.is_empty() && l != ".")
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn archives_convert_and_keep_folders() {
+    require!("bsdtar");
+    let dir = tempfile::tempdir().unwrap();
+    let src = sample_tree(dir.path());
+    let registry = Registry::with_builtin();
+    let expected = [
+        "photos 2024",
+        "photos 2024/raw",
+        "photos 2024/raw/a b.txt",
+        "readme.md",
+    ];
+
+    for from in ["7z", "tar.gz", "tar.bz2", "zip", "tar.xz"] {
+        let input = dir.path().join(format!("in.{from}"));
+        run(Command::new("bsdtar")
+            .arg("-a")
+            .arg("-cf")
+            .arg(&input)
+            .arg("-C")
+            .arg(&src)
+            .args(["photos 2024", "readme.md"]));
+        assert_eq!(
+            detect_format(&format!("x.{from}"), &header(&input))
+                .unwrap()
+                .ext,
+            from
+        );
+
+        let to = if from == "zip" { "7z" } else { "zip" };
+        let (out, ext, _w) = convert_with(&registry, &input, from, to, &Options::default());
+        assert_eq!(ext, to);
+        assert_eq!(listing(&out), expected, "{from} -> {to}");
+    }
+}
+
+#[test]
+fn single_gzip_file_becomes_a_zip_with_its_name() {
+    require!("bsdtar", "gzip");
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("notes.txt");
+    std::fs::write(&file, "some notes").unwrap();
+    run(Command::new("gzip").arg("-k").arg(&file));
+    let gz = dir.path().join("notes.txt.gz");
+    let (out, _, _w) = convert_with(
+        &Registry::with_builtin(),
+        &gz,
+        "gz",
+        "zip",
+        &Options::default(),
+    );
+    assert_eq!(listing(&out), ["notes.txt"]);
+}
+
+#[test]
+fn unsafe_archives_are_refused() {
+    require!("bsdtar", "python3");
+    let dir = tempfile::tempdir().unwrap();
+    // Python's tarfile can write the malicious entries bsdtar refuses to create.
+    let script = r#"
+import sys, tarfile, io
+def add(t, name, data=b"x", link=None):
+    i = tarfile.TarInfo(name)
+    if link:
+        i.type, i.linkname = tarfile.SYMTYPE, link
+    else:
+        i.size = len(data)
+    t.addfile(i, None if link else io.BytesIO(data))
+for path, entry in [("dotdot.tar", ("../../etc/passwd",)), ("abs.tar", ("/etc/passwd",)), ("link.tar", ("lnk", b"", "/etc"))]:
+    with tarfile.open(sys.argv[1] + "/" + path, "w") as t:
+        add(t, "ok.txt")
+        add(t, *entry) if len(entry) < 3 else add(t, entry[0], link=entry[2])
+"#;
+    run(Command::new("python3")
+        .args(["-I", "-c", script])
+        .arg(dir.path()));
+
+    let registry = Registry::with_builtin();
+    for name in ["dotdot.tar", "abs.tar", "link.tar"] {
+        let plan = registry.plan("tar", "zip").unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let err = registry
+            .execute(
+                &plan,
+                &dir.path().join(name),
+                work.path(),
+                &Options::default(),
+            )
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("refusing to unpack"),
+            "{name}: {err}"
+        );
+        assert!(
+            !work.path().join("step0/unpacked/ok.txt").exists(),
+            "{name}: nothing may be unpacked"
+        );
+    }
+}
+
+#[test]
+fn archives_over_the_size_limit_are_refused() {
+    require!("bsdtar");
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    std::fs::create_dir(&src).unwrap();
+    // 3 MB of zeros compresses to a few KB: a small "zip bomb".
+    std::fs::write(src.join("zeros.bin"), vec![0u8; 3 * 1024 * 1024]).unwrap();
+    let input = dir.path().join("bomb.zip");
+    run(Command::new("bsdtar")
+        .arg("-a")
+        .arg("-cf")
+        .arg(&input)
+        .arg("-C")
+        .arg(&src)
+        .arg("zeros.bin"));
+
+    let registry = Registry::new(vec![Box::new(Archive::with_limit_mb(2))]);
+    let plan = registry.plan("zip", "7z").unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let err = registry
+        .execute(&plan, &input, work.path(), &Options::default())
+        .unwrap_err();
+    assert!(err.to_string().contains("more than 2 MB"), "{err}");
+}
+
+#[test]
+fn upscale_2x_and_4x_with_format_change_and_limits() {
+    require!("convert", "identify");
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("logo.png");
+    run(Command::new("convert")
+        .args([
+            "-size",
+            "64x48",
+            "xc:white",
+            "-fill",
+            "black",
+            "-draw",
+            "circle 32,24 32,8",
+        ])
+        .arg(&input));
+
+    let registry = Registry::with_builtin();
+    let upscaler = Upscaler::detect();
+    assert!(upscaler.engine().is_some());
+
+    let work = tempfile::tempdir().unwrap();
+    let out = upscaler
+        .run(
+            &registry,
+            &input,
+            "png",
+            "png",
+            4,
+            Mode::Art,
+            &Options::default(),
+            work.path(),
+        )
+        .unwrap();
+    assert_eq!(
+        (out.before, out.after, out.ext.as_str()),
+        ((64, 48), (256, 192), "png")
+    );
+
+    let work = tempfile::tempdir().unwrap();
+    let opts = Options {
+        quality: Some(80),
+        ..Options::default()
+    };
+    let out = upscaler
+        .run(
+            &registry,
+            &input,
+            "png",
+            "jpg",
+            2,
+            Mode::Photo,
+            &opts,
+            work.path(),
+        )
+        .unwrap();
+    assert_eq!((out.after, out.ext.as_str()), ((128, 96), "jpg"));
+    assert_eq!(detect_format("x", &header(&out.path)).unwrap().ext, "jpg");
+
+    // 3000 px * 4 is over the 8192 px limit: a clear error, nothing produced.
+    let big = dir.path().join("big.png");
+    run(Command::new("convert")
+        .args(["-size", "3000x10", "xc:gray"])
+        .arg(&big));
+    let work = tempfile::tempdir().unwrap();
+    let err = upscaler
+        .run(
+            &registry,
+            &big,
+            "png",
+            "png",
+            4,
+            Mode::Photo,
+            &Options::default(),
+            work.path(),
+        )
+        .unwrap_err();
+    assert!(err.to_string().contains("8192"), "{err}");
+}
+
+#[test]
+fn upscale_accepts_any_image_input() {
+    require!("heif-enc", "convert", "identify");
+    let dir = tempfile::tempdir().unwrap();
+    let png = dir.path().join("p.png");
+    run(Command::new("convert")
+        .args(["-size", "40x30", "gradient:red-blue"])
+        .arg(&png));
+    let heic = dir.path().join("p.heic");
+    run(Command::new("heif-enc").arg("-o").arg(&heic).arg(&png));
+    let work = tempfile::tempdir().unwrap();
+    let out = Upscaler::detect()
+        .run(
+            &Registry::with_builtin(),
+            &heic,
+            "heic",
+            "webp",
+            2,
+            Mode::Photo,
+            &Options::default(),
+            work.path(),
+        )
+        .unwrap();
+    assert_eq!(
+        (out.before, out.after, out.ext.as_str()),
+        ((40, 30), (80, 60), "webp")
+    );
 }

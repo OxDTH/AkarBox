@@ -38,6 +38,8 @@ So adding one converter makes new combinations possible with every other convert
 - **Hit a file-size limit**: "under 100 KB" for photos or "under 1 MB" for PDFs (for forms and email)
 - **Smart format detection** from the file's contents, so wrong or missing extensions still work
 - **PDF Studio**: pages to images (zipped), compress, merge (drag to reorder), extract page ranges like `1-3, 5, 8-end`
+- **Upscale images 2x or 4x** with AI (Real-ESRGAN, included in the Docker image) or a sharp Lanczos fallback, tuned for photos or for illustrations and logos
+- **Archives**: convert between zip, 7z, rar (read only), tar, tar.gz, tar.bz2 and tar.xz. Archives with unsafe paths or that unpack to more than a set size are refused
 - **iPhone photos (HEIC) and camera RAW** (CR2, CR3, NEF, ARW, DNG, RAF, RW2, ORF)
 - **GPU video encoding** (NVIDIA NVENC, Intel Quick Sync, VAAPI, Apple VideoToolbox) when available, with automatic CPU fallback
 - **Size comparison** on every result (`4.2 MB → 680 KB (−84%)`) and a light / dark theme switch
@@ -54,6 +56,8 @@ So adding one converter makes new combinations possible with every other convert
 | Office        | docx, doc, odt, rtf, xlsx, xls, ods, csv, pptx, ppt, odp → pdf | LibreOffice |
 | Markup/ebooks | md, html, rst, tex, epub, txt                        | Pandoc      |
 | PDF           | pdf ↔ images, compress, merge, extract pages         | Ghostscript, ImageMagick, qpdf |
+| Archives      | zip, 7z, rar (in), tar, tar.gz, tar.bz2 (in), tar.xz, gz (in) | libarchive (bsdtar) |
+| Upscaling     | any image, 2x / 4x                                   | Real-ESRGAN, or ImageMagick |
 
 Converters whose tool isn't installed are skipped automatically.
 
@@ -73,7 +77,11 @@ Then open <http://localhost:8080>.
 | `AKARBOX_MAX_UPLOAD_MB`| `1024`         | Largest accepted upload                  |
 | `AKARBOX_MAX_JOBS`     | CPU count      | Conversions allowed to run at once       |
 | `AKARBOX_HWACCEL`      | `auto`         | GPU video encoding: `auto`, `off`, `nvenc`, `qsv`, `vaapi`, `videotoolbox` |
+| `AKARBOX_MAX_UNPACKED_MB` | `4096`      | Largest size an uploaded archive may unpack to |
+| `AKARBOX_REALESRGAN_DIR` | not set (`/opt/realesrgan` in Docker) | Folder with `realesrgan-ncnn-vulkan` and its `models` |
 | `RUST_LOG`             | `info`         | Log level (`debug` shows tool commands)  |
+
+**Docker build options.** The image downloads Real-ESRGAN while building. Build with `--build-arg WITH_REALESRGAN=false` to skip it.
 
 **GPU video encoding.** With `auto`, AkarBox test-encodes one frame on each GPU encoder at startup and uses the first one that works. If a GPU encode fails later, it retries on the CPU. To use a GPU from Docker, uncomment the `devices` (Intel/AMD) or `deploy` (NVIDIA, needs the NVIDIA Container Toolkit) section in `docker-compose.yml`.
 
@@ -82,10 +90,12 @@ Then open <http://localhost:8080>.
 The desktop app runs the same server privately on `127.0.0.1` and shows it in a native window. You need the converter tools installed on your system. On Debian/Ubuntu:
 
 ```bash
-sudo apt install ffmpeg imagemagick ghostscript librsvg2-bin pandoc libreoffice qpdf libheif-examples libraw-bin
+sudo apt install ffmpeg imagemagick ghostscript librsvg2-bin pandoc libreoffice qpdf libheif-examples libraw-bin libarchive-tools
 ```
 
 On Ubuntu 24.04 and newer, HEIC decoding also needs `libheif-plugin-libde265`.
+
+For AI upscaling, download `realesrgan-ncnn-vulkan` from the [Real-ESRGAN releases](https://github.com/xinntao/Real-ESRGAN/releases) and point `AKARBOX_REALESRGAN_DIR` at its folder. It needs Vulkan: a GPU driver, or `mesa-vulkan-drivers` to run on the CPU (slower). Without it, AkarBox upscales with ImageMagick.
 
 ## Develop
 

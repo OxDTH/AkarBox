@@ -14,7 +14,19 @@ pub fn sniff(header: &[u8]) -> Option<&'static str> {
 
     // A `match` with no value to match on isn't allowed, so we use an if/else chain.
     // Order matters: more specific checks come first.
-    if h.starts_with(b"\x89PNG\r\n\x1a\n") {
+    if h.starts_with(b"7z\xBC\xAF\x27\x1C") {
+        Some("7z")
+    } else if h.starts_with(b"Rar!\x1A\x07") {
+        Some("rar")
+    } else if h.starts_with(&[0x1F, 0x8B]) {
+        Some("gz") // could be a .tar.gz: `same_family` lets that extension win
+    } else if h.starts_with(&[0xFD, b'7', b'z', b'X', b'Z', 0x00]) {
+        Some("tar.xz")
+    } else if h.starts_with(b"BZh") && h.get(3).is_some_and(u8::is_ascii_digit) {
+        Some("tar.bz2")
+    } else if at(257, b"ustar") {
+        Some("tar")
+    } else if h.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("png")
     } else if h.starts_with(&[0xFF, 0xD8, 0xFF]) {
         Some("jpg")
@@ -110,10 +122,12 @@ fn zip_based(h: &[u8]) -> Option<&'static str> {
         (b"xl/", "xlsx"),
         (b"ppt/", "pptx"),
     ];
-    checks
+    let found = checks
         .iter()
         .find(|(needle, _)| contains(h, needle))
-        .map(|(_, ext)| *ext)
+        .map(|(_, ext)| *ext);
+    // Nothing more specific: it's a plain zip archive.
+    Some(found.unwrap_or("zip"))
 }
 
 fn is_mp3_frame(h: &[u8]) -> bool {
@@ -142,6 +156,9 @@ pub fn same_family(a: &str, b: &str) -> bool {
         &["heic", "heif", "avif"],
         &["mp3", "aac"],
         &["tiff", "dng", "nef", "arw", "cr2"],
+        // Office files, OpenDocument and EPUB are zip files inside.
+        &["zip", "docx", "xlsx", "pptx", "odt", "ods", "odp", "epub"],
+        &["gz", "tar.gz"],
     ];
     a == b || FAMILIES.iter().any(|f| f.contains(&a) && f.contains(&b))
 }
@@ -181,6 +198,12 @@ mod tests {
             (b"FUJIFILMCCD-RAW 0201", "raf"),
             (b"IIU\0\x18\0\0\0", "rw2"),
             (b"\0\0\0\x18ftypcrx \0\0\0\x01", "cr3"),
+            (b"7z\xBC\xAF\x27\x1C\0\x04", "7z"),
+            (b"Rar!\x1A\x07\x01\0", "rar"),
+            (b"\x1F\x8B\x08\0", "gz"),
+            (b"\xFD7zXZ\0\0\x04", "tar.xz"),
+            (b"BZh91AY&SY", "tar.bz2"),
+            (b"PK\x03\x04\x14\0\0\0photo.jpg", "zip"),
             (b"<?xml version=\"1.0\"?>\n<svg xmlns=", "svg"),
         ];
         for (bytes, expected) in cases {
@@ -191,6 +214,14 @@ mod tests {
                 String::from_utf8_lossy(bytes)
             );
         }
+    }
+
+    #[test]
+    fn recognises_tar_by_its_ustar_marker() {
+        let mut header = vec![0u8; 512];
+        header[..8].copy_from_slice(b"file.txt");
+        header[257..262].copy_from_slice(b"ustar");
+        assert_eq!(sniff(&header), Some("tar"));
     }
 
     #[test]

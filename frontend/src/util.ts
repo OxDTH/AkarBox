@@ -9,6 +9,7 @@ export const CATEGORY_LABELS: Record<Category, string> = {
   spreadsheet: "Spreadsheets",
   presentation: "Presentations",
   ebook: "Ebooks",
+  archive: "Archives",
 };
 
 export function formatBytes(n: number): string {

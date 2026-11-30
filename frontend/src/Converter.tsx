@@ -164,7 +164,7 @@ export function Converter({ info, preset, withHero, acceptPaste }: { info: Info 
             <h1 id="hero-title">Convert any file</h1>
             <p className="lead">
               Choose what to turn it into, drop the file, download the result.
-              {info && ` This server handles ${new Set([...info.inputs, ...info.outputs]).size} formats across documents, images, audio, video and ebooks,`}
+              {info && ` This server handles ${new Set([...info.inputs, ...info.outputs]).size} formats across documents, images, audio, video, ebooks and archives,`}
               {info ? " and" : ""} every upload is deleted as soon as its conversion finishes.
             </p>
           </div>

@@ -4,6 +4,7 @@
 //! struct, and add it to [`builtin`]. That's it: the planner will automatically
 //! combine your edges with everyone else's. See `docs/ADDING_A_CONVERTER.md`.
 
+mod archive;
 mod ffmpeg;
 mod ghostscript;
 mod heif;
@@ -12,6 +13,7 @@ mod libreoffice;
 mod pandoc;
 mod raw;
 
+pub use archive::Archive;
 pub use ffmpeg::{Ffmpeg, HwEncoder};
 pub use ghostscript::Ghostscript;
 pub use heif::Heif;
@@ -31,5 +33,6 @@ pub fn builtin() -> Vec<Box<dyn Converter>> {
         Box::new(Ghostscript),
         Box::new(LibreOffice::detect()),
         Box::new(Pandoc),
+        Box::new(Archive::detect()),
     ]
 }

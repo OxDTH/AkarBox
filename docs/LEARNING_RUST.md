@@ -282,6 +282,8 @@ And for the project:
 | `crates/core/src/converters/heif.rs` | iPhone HEIC photos | `Option` combinators |
 | `crates/core/src/converters/raw.rs` | Camera RAW | enums carrying data, `Stdio` |
 | `crates/core/src/pdf.rs` | Merge and split PDFs | string parsing, `let else` |
+| `crates/core/src/converters/archive.rs` | Archives, with safety checks | parsing tool output, `Path::components`, recursion |
+| `crates/core/src/upscale.rs` | Image upscaling | enums with data, `Option` chains, `#[allow]` |
 | `crates/core/src/registry.rs` | Finds routes, runs them, zips pages | `HashMap`, `BinaryHeap`, trait objects |
 | `crates/core/tests/real_tools.rs` | Tests with the real tools | integration tests, macros |
 | `crates/server/src/lib.rs` | Web server setup, routes | `Arc`, `Semaphore`, axum |
@@ -306,6 +308,8 @@ And for the project:
 | GPU video encoding (#12) | `ffmpeg.rs` (`HwEncoder`, `probe`, fallback in `convert`) |
 | Image under N KB (#13) | `imagemagick.rs` (`fit_to_size`) |
 | PDF under N KB (#14) | `ghostscript.rs` (profile loop) |
+| Image upscaler (#18) | `upscale.rs`, `api.rs` (`upscale`), `frontend/src/Upscale.tsx` |
+| Archives (#19) | `converters/archive.rs`, archive signatures and two-part extensions (`tar.gz`) in `sniff.rs` and `format.rs` |
 | New UI (#16) | `frontend/src/App.tsx` (pages, formats table), `Converter.tsx` (hero FROM/TO cards and file list), `FormatPicker.tsx` (format dropdown), `icons.tsx`, `media.ts` (thumbnails, duration), `theme.ts`, `styles.css` |
 
 ---

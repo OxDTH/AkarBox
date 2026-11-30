@@ -17,11 +17,28 @@ COPY crates ./crates
 COPY --from=web /src/frontend/dist ./frontend/dist
 RUN cargo build --release --locked -p akarbox-server
 
-# --- 3. Runtime: the server + the converter tools it drives --------------------
+# --- 3. Optional: Real-ESRGAN for AI upscaling ---------------------------------
+# Build with --build-arg WITH_REALESRGAN=false to skip it (the image is ~50 MB
+# smaller and upscaling falls back to ImageMagick).
+FROM debian:bookworm-slim AS realesrgan
+ARG WITH_REALESRGAN=true
+ARG REALESRGAN_URL=https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-ubuntu.zip
+RUN mkdir -p /opt/realesrgan \
+ && if [ "$WITH_REALESRGAN" = "true" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip \
+      && curl -fsSL "$REALESRGAN_URL" -o /tmp/realesrgan.zip \
+      && unzip -q /tmp/realesrgan.zip -d /opt/realesrgan -x '*.mp4' \
+      && chmod +x /opt/realesrgan/realesrgan-ncnn-vulkan; \
+    fi
+
+# --- 4. Runtime: the server + the converter tools it drives --------------------
 FROM debian:bookworm-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates ffmpeg imagemagick ghostscript librsvg2-bin pandoc qpdf libheif-examples libraw-bin \
+      libarchive-tools \
+      # Vulkan for Real-ESRGAN: a GPU driver if passed through, else Mesa's CPU driver.
+      libvulkan1 mesa-vulkan-drivers libgomp1 \
       libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui \
       fonts-dejavu fonts-liberation \
  && rm -rf /var/lib/apt/lists/* \
@@ -30,9 +47,11 @@ RUN apt-get update \
  && useradd --system --create-home --uid 10001 akarbox
 
 COPY --from=server /src/target/release/akarbox-server /usr/local/bin/akarbox-server
+COPY --from=realesrgan /opt/realesrgan /opt/realesrgan
 
 USER akarbox
 ENV AKARBOX_ADDR=0.0.0.0:8080 \
+    AKARBOX_REALESRGAN_DIR=/opt/realesrgan \
     HOME=/home/akarbox \
     TMPDIR=/tmp
 EXPOSE 8080
