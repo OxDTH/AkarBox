@@ -1,0 +1,18 @@
+# NVIDIA GPU: NVENC video encoding, and Real-ESRGAN upscaling on the GPU.
+# Needs the NVIDIA driver and the NVIDIA Container Toolkit on the host.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d
+services:
+  akarbox:
+    environment:
+      AKARBOX_HWACCEL: nvenc
+      NVIDIA_VISIBLE_DEVICES: all
+      # "video" is for NVENC, "graphics" lets Real-ESRGAN use the GPU through Vulkan.
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video,graphics
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

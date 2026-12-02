@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { convert, detect, getTargets, type Format, type Info, type Options, type Target } from "./api";
-import { DropBox, Modal, Progress, useFileDrop, useFilePicker } from "./components";
+import { DropBox, Modal, Progress, useFileDrop, useFilePicker, usePasteFiles } from "./components";
 import { choicesFromTargets, Dropdown, FormatPanel, FormatPicker, type Choice } from "./FormatPicker";
 import { Chevron, ConvertArrows, FileIcon } from "./icons";
 import { useMediaInfo } from "./media";
@@ -76,19 +76,8 @@ export function Converter({ info, preset, withHero, acceptPaste }: { info: Info 
   itemsRef.current = items;
   useEffect(() => () => itemsRef.current.forEach((it) => it.result && URL.revokeObjectURL(it.result.url)), []);
 
-  // Paste images (screenshots) from the clipboard.
-  useEffect(() => {
-    if (!acceptPaste) return;
-    function onPaste(e: ClipboardEvent) {
-      const images = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
-      if (images.length === 0) return; // text and other content: leave it to the browser
-      e.preventDefault();
-      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-      add(images.map((f, i) => new File([f], `pasted-${stamp}${i ? `-${i + 1}` : ""}.${f.type.split("/")[1]?.replace("jpeg", "jpg") ?? "png"}`, { type: f.type })));
-    }
-    window.addEventListener("paste", onPaste);
-    return () => window.removeEventListener("paste", onPaste);
-  });
+  // Paste screenshots, or files copied in Finder/Explorer.
+  usePasteFiles(add, { enabled: acceptPaste });
 
   const accept = preset?.accept ?? (want.from ? "." + want.from : undefined);
   const picker = useFilePicker(add, { accept });
@@ -150,7 +139,7 @@ export function Converter({ info, preset, withHero, acceptPaste }: { info: Info 
     const dropbox = (
       <DropBox
         title={preset ? preset.title : "Select your file to convert"}
-        hint={preset ? preset.hint : "or drop it here, or paste an image with Ctrl+V. Several files at once is fine."}
+        hint={preset ? preset.hint : "or drop it here, or paste with Ctrl+V / ⌘V. Several files at once is fine."}
         button="Select files"
         accept={accept}
         onFiles={add}

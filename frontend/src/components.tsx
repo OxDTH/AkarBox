@@ -124,3 +124,45 @@ export function DropBox({ title, hint, button, onFiles, accept, multiple = true 
     </section>
   );
 }
+
+/**
+ * Files from a paste (Ctrl+V / Cmd+V).
+ *
+ * Browsers disagree on where pasted files live: Chrome fills `clipboardData.files`,
+ * while Safari and some macOS copy flows only expose them through
+ * `clipboardData.items` (and sometimes with an empty MIME type). So read the
+ * items first and fall back to `files`. Files with no MIME type are kept: the
+ * server recognises the format from the file's bytes.
+ */
+export function clipboardFiles(data: DataTransfer | null, imagesOnly: boolean): File[] {
+  if (!data) return [];
+  const fromItems = [...data.items].filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter((f): f is File => f !== null);
+  const files = fromItems.length ? fromItems : [...data.files];
+  const wanted = imagesOnly ? files.filter((f) => f.type === "" || f.type.startsWith("image/")) : files;
+
+  // Screenshots arrive with generic names ("image.png") or none: give them a
+  // readable, unique one. Real file names (copied in Finder/Explorer) are kept.
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+  return wanted.map((f, i) => {
+    if (f.name && !/^image\.\w+$/i.test(f.name)) return f;
+    const ext = f.type.startsWith("image/") ? "." + f.type.slice(6).replace("jpeg", "jpg").replace("svg+xml", "svg") : "";
+    return new File([f], `pasted-${stamp}${i ? `-${i + 1}` : ""}${ext}`, { type: f.type });
+  });
+}
+
+/** Call `onFiles` when files are pasted anywhere on the page. Text pastes are left alone. */
+export function usePasteFiles(onFiles: (files: File[]) => void, { enabled = true, imagesOnly = false } = {}) {
+  const latest = useRef(onFiles);
+  latest.current = onFiles;
+  useEffect(() => {
+    if (!enabled) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const files = clipboardFiles(e.clipboardData, imagesOnly);
+      if (files.length === 0) return; // plain text etc.: let the browser handle it
+      e.preventDefault();
+      latest.current(files);
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, [enabled, imagesOnly]);
+}

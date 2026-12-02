@@ -81,9 +81,18 @@ Then open <http://localhost:8080>.
 | `AKARBOX_REALESRGAN_DIR` | not set (`/opt/realesrgan` in Docker) | Folder with `realesrgan-ncnn-vulkan` and its `models` |
 | `RUST_LOG`             | `info`         | Log level (`debug` shows tool commands)  |
 
-**Docker build options.** The image downloads Real-ESRGAN while building. Build with `--build-arg WITH_REALESRGAN=false` to skip it.
+**Docker build options.** On x86_64 the image downloads Real-ESRGAN for AI upscaling while building. Build with `--build-arg WITH_REALESRGAN=false` to skip it. On arm64 (Apple Silicon, Raspberry Pi) it is always skipped, because Real-ESRGAN only ships an x86_64 binary, and upscaling uses ImageMagick.
 
-**GPU video encoding.** With `auto`, AkarBox test-encodes one frame on each GPU encoder at startup and uses the first one that works. If a GPU encode fails later, it retries on the CPU. To use a GPU from Docker, uncomment the `devices` (Intel/AMD) or `deploy` (NVIDIA, needs the NVIDIA Container Toolkit) section in `docker-compose.yml`.
+**GPU video encoding.** `docker-compose.yml` is CPU-only, so it works everywhere. To use a GPU, add an override file:
+
+| GPU | Command | Needs |
+|---|---|---|
+| NVIDIA | `docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d` | The NVIDIA driver and the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/) on the host. This also lets Real-ESRGAN run on the GPU. |
+| Intel / AMD (Linux) | `VIDEO_GID=$(getent group video \| cut -d: -f3) RENDER_GID=$(getent group render \| cut -d: -f3) docker compose -f docker-compose.yml -f docker-compose.vaapi.yml up -d` | `/dev/dri` on the host. The group IDs let AkarBox's non-root user open the GPU. |
+
+At startup AkarBox test-encodes one frame on the chosen encoder and logs `hardware video encoding enabled` if it works. If a GPU encode fails later, it retries on the CPU.
+
+**macOS:** Docker on a Mac runs Linux in a virtual machine, which can't reach the Mac's GPU. So VideoToolbox (video) and Metal are only used when AkarBox runs natively: the desktop app, or `cargo run`. In Docker on a Mac everything runs on the CPU.
 
 ### Desktop app (Tauri)
 

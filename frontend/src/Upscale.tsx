@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { detect, upscale, type Format, type Info } from "./api";
-import { DropBox, Notice, Progress } from "./components";
+import { DropBox, Notice, Progress, usePasteFiles } from "./components";
 import { useMediaInfo } from "./media";
 import { formatBytes, sizeChange } from "./util";
 
@@ -51,6 +51,9 @@ export function Upscale({ info }: { info: Info | null }) {
     }
   }
 
+  // Paste a screenshot or a copied image straight onto this page.
+  usePasteFiles((files) => pick(files), { enabled: job.kind !== "working", imagesOnly: true });
+
   async function run() {
     if (!file) return;
     const controller = new AbortController();
@@ -92,7 +95,7 @@ export function Upscale({ info }: { info: Info | null }) {
       {!file ? (
         <DropBox
           title="Select an image to upscale"
-          hint="Photos, screenshots, logos and drawings. The result can be up to 8192 px on each side."
+          hint="Or drop it here, or paste with Ctrl+V / ⌘V. The result can be up to 8192 px on each side."
           button="Select an image"
           multiple={false}
           accept="image/*,.heic,.heif,.cr2,.cr3,.nef,.arw,.dng,.raf,.rw2,.orf"

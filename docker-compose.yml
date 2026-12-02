@@ -1,3 +1,8 @@
+# AkarBox, CPU only. Works on Linux, macOS and Windows: `docker compose up -d`.
+#
+# GPU video encoding is opt-in with an override file:
+#   NVIDIA:            docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d
+#   Intel/AMD (VAAPI): docker compose -f docker-compose.yml -f docker-compose.vaapi.yml up -d
 services:
   akarbox:
     build: .
@@ -9,27 +14,9 @@ services:
       AKARBOX_MAX_UPLOAD_MB: "1024"
       # AKARBOX_MAX_JOBS: "4"
       RUST_LOG: info
-      # GPU video encoding: auto (default), off, nvenc, qsv, vaapi.
-      # AKARBOX_HWACCEL: auto
       # Largest size an uploaded archive may unpack to, in MB (default 4096).
       # AKARBOX_MAX_UNPACKED_MB: "4096"
     # Conversions happen in a scratch area that is wiped on restart.
     tmpfs:
       - /tmp
     restart: unless-stopped
-    # Intel/AMD GPU (VAAPI/Quick Sync): uncomment to pass the GPU through.
-    # devices:
-    #   - /dev/dri:/dev/dri
-    # NVIDIA GPU (needs the NVIDIA Container Toolkit on the host).
-    # To use it, uncomment these lines, set AKARBOX_HWACCEL: "nvenc" above,
-    # and add the two NVIDIA_* lines to `environment`:
-    #   NVIDIA_VISIBLE_DEVICES: all
-    #   NVIDIA_DRIVER_CAPABILITIES: compute,utility,video,graphics
-    # ("video" is for NVENC, "graphics" lets Real-ESRGAN use the GPU too.)
-    # deploy:
-    #   resources:
-    #     reservations:
-    #       devices:
-    #         - driver: nvidia
-    #           count: all
-    #           capabilities: [gpu]
