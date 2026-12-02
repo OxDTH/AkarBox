@@ -473,18 +473,44 @@ table.formats { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
   .dropdown.start, .dropdown.end { left: 0; right: 0; width: auto; }
 }
 @media (max-width: 640px) {
-  .header { padding: 4px 4px 4px 12px; gap: 0; }
-  .header nav { order: 3; width: calc(100% + 12px); margin-left: -12px; flex-wrap: wrap; }
-  .header nav a { padding: 0 10px; font-size: 0.85rem; }
+  .main { gap: 36px; }
+  .hero { padding-top: 8px; gap: 24px; }
+  .header { padding: 4px 4px 0 12px; gap: 0; }
+  .header nav {
+    order: 3;
+    width: calc(100% + 16px);
+    margin: 4px -4px 0 -12px;
+    padding: 0 6px;
+    border-top: 1px solid var(--line);
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  .header nav::-webkit-scrollbar { display: none; }
+  .header nav a { padding: 0 6px; font-size: 0.8rem; }
   .header .icon-button { margin-left: auto; }
+  .tabs {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs button { padding: 0 6px; font-size: 0.78rem; }
   .format-card { width: 118px; height: 112px; }
   .row { grid-template-columns: 44px minmax(0, 1fr); padding: 12px 16px; }
   .row-controls { grid-column: 1 / -1; justify-content: flex-start; }
   .queue-actions { padding: 16px 16px 0; }
   .queue-actions .spacer { display: none; }
   .hint-right { text-align: left; padding: 8px 16px 0; }
+  .split-form { padding: 16px 16px 0; }
   .panel-body { grid-template-columns: 1fr; max-height: 55vh; }
-  .panel-nav { flex-direction: row; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; border-right: 0; border-bottom: 1px solid var(--line); padding: 0; }
+  .panel-nav { flex-direction: row; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; border-right: 0; border-bottom: 1px solid var(--line); padding: 0; }
+  .panel-nav::-webkit-scrollbar { display: none; }
   .panel-nav button { white-space: nowrap; }
   .panel-nav .chevron { display: none; }
   .section { padding: 16px; }
@@ -498,6 +524,10 @@ table.formats { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
   .formats td::before { content: attr(data-label); display: block; color: var(--muted); font-size: 0.8rem; margin-top: 6px; }
   .modal-body { padding: 16px; }
   .modal .format-panel { margin: 0 -16px -16px; }
+}
+@media (max-width: 360px) {
+  .pair { gap: 8px; }
+  .format-card { width: 104px; height: 104px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
