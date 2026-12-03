@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getInfo, type Category, type Info } from "./api";
+import { getInfo, upscalerNote, type Category, type Info } from "./api";
 import { Notice } from "./components";
 import { Converter } from "./Converter";
 import { PdfTools, type PdfTool } from "./PdfTools";
@@ -206,7 +206,7 @@ function ServerFacts({ info }: { info: Info | null }) {
         <dt>Video encoding</dt>
         <dd>{info.hardware_video ? `GPU (${info.hardware_video}), with CPU fallback` : "CPU. Set AKARBOX_HWACCEL to use a GPU."}</dd>
         <dt>Upscaling</dt>
-        <dd>{info.upscaler === "realesrgan" ? "AI upscaling with Real-ESRGAN" : info.upscaler === "basic" ? "Basic (Lanczos and sharpening). Install Real-ESRGAN for AI upscaling." : "Not available: install ImageMagick."}</dd>
+        <dd>{upscalerNote(info)}</dd>
         <dt>PDF merge and page extraction</dt>
         <dd>{info.pdf_tools ? "Available" : "Not available: install qpdf on the server."}</dd>
       </dl>

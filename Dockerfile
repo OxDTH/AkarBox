@@ -71,6 +71,7 @@ COPY --from=realesrgan /opt/realesrgan /opt/realesrgan
 
 USER akarbox
 ENV AKARBOX_ADDR=0.0.0.0:8080 \
+    AKARBOX_DOCKER=1 \
     AKARBOX_REALESRGAN_DIR=/opt/realesrgan \
     HOME=/home/akarbox \
     TMPDIR=/tmp
