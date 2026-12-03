@@ -1,0 +1,17 @@
+# Intel or AMD GPU on Linux: VAAPI video encoding.
+#
+# AkarBox runs as a non-root user, so it must join the host groups that own
+# /dev/dri. Their numbers differ between distributions; pass yours in:
+#
+#   VIDEO_GID=$(getent group video | cut -d: -f3) \
+#   RENDER_GID=$(getent group render | cut -d: -f3) \
+#   docker compose -f docker-compose.yml -f docker-compose.vaapi.yml up -d
+services:
+  akarbox:
+    environment:
+      AKARBOX_HWACCEL: vaapi
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "${VIDEO_GID:-44}"
+      - "${RENDER_GID:-105}"

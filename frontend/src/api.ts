@@ -1,7 +1,7 @@
 // Types mirror the JSON produced by the Rust server (crates/server/src/api.rs).
 
 export type Category =
-  | "image" | "audio" | "video" | "document" | "spreadsheet" | "presentation" | "ebook";
+  | "image" | "audio" | "video" | "document" | "spreadsheet" | "presentation" | "ebook" | "archive";
 
 export interface Format {
   ext: string;
@@ -25,7 +25,17 @@ export interface Info {
   converters: string[];
   formats: Format[];
   pdf_tools: boolean;
+  /** Formats the server can convert from. */
+  inputs: string[];
+  /** Formats the server can produce. */
+  outputs: string[];
+  /** GPU video encoder in use, e.g. "nvenc". */
+  hardware_video: string | null;
+  /** Upscaling engine: "realesrgan" (AI), "basic" (ImageMagick) or null. */
+  upscaler: "realesrgan" | "basic" | null;
 }
+
+export type Compression = "light" | "balanced" | "strong";
 
 /** Mirrors `Options` in crates/core/src/options.rs. Omitted fields = defaults. */
 export interface Options {
@@ -36,6 +46,8 @@ export interface Options {
   video_height?: number;
   strip_audio?: boolean;
   dpi?: number;
+  compression?: Compression;
+  target_size_kb?: number;
 }
 
 export interface Detected {
@@ -46,6 +58,26 @@ export interface Detected {
 export interface Result {
   blob: Blob;
   fileName: string;
+  /** Read a response header, e.g. "X-Upscaled-Size". */
+  header: (name: string) => string | null;
+}
+
+export function upscale(
+  file: File,
+  scale: 2 | 4,
+  mode: "photo" | "art",
+  target: string | null,
+  options: Options,
+  onUploadProgress: (f: number) => void,
+  signal?: AbortSignal,
+) {
+  const form = new FormData();
+  form.append("scale", String(scale));
+  form.append("mode", mode);
+  if (target) form.append("target", target);
+  form.append("options", JSON.stringify(options));
+  form.append("file", file);
+  return upload("/api/upscale", form, onUploadProgress, signal);
 }
 
 async function json<T>(res: Response): Promise<T> {
@@ -64,6 +96,9 @@ async function errorMessage(res: Response): Promise<string> {
 }
 
 export const getInfo = () => fetch("/api/info").then((r) => json<Info>(r));
+
+export const getTargets = (ext: string) =>
+  fetch(`/api/targets/${encodeURIComponent(ext)}`).then((r) => json<Target[]>(r));
 
 /**
  * Ask the server what a file is. Only the first 4 KB are sent: the server
@@ -124,7 +159,7 @@ function upload(
       if (xhr.status >= 200 && xhr.status < 300) {
         const disposition = xhr.getResponseHeader("Content-Disposition") ?? "";
         const match = /filename="([^"]+)"/.exec(disposition);
-        resolve({ blob: xhr.response as Blob, fileName: match?.[1] ?? "download" });
+        resolve({ blob: xhr.response as Blob, fileName: match?.[1] ?? "download", header: (n) => xhr.getResponseHeader(n) });
       } else {
         const res = new Response(xhr.response as Blob, { status: xhr.status, statusText: xhr.statusText });
         reject(new Error(await errorMessage(res)));

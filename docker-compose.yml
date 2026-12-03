@@ -1,3 +1,8 @@
+# AkarBox, CPU only. Works on Linux, macOS and Windows: `docker compose up -d`.
+#
+# GPU video encoding is opt-in with an override file:
+#   NVIDIA:            docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d
+#   Intel/AMD (VAAPI): docker compose -f docker-compose.yml -f docker-compose.vaapi.yml up -d
 services:
   akarbox:
     build: .
@@ -9,6 +14,8 @@ services:
       AKARBOX_MAX_UPLOAD_MB: "1024"
       # AKARBOX_MAX_JOBS: "4"
       RUST_LOG: info
+      # Largest size an uploaded archive may unpack to, in MB (default 4096).
+      # AKARBOX_MAX_UNPACKED_MB: "4096"
     # Conversions happen in a scratch area that is wiped on restart.
     tmpfs:
       - /tmp

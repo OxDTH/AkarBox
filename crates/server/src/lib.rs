@@ -8,6 +8,7 @@
 //! | POST   | `/api/convert`       | Multipart (`file`, `target`, `options`) -> converted file (or zip) |
 //! | POST   | `/api/pdf/merge`     | Multipart, several `file`s -> one merged PDF       |
 //! | POST   | `/api/pdf/split`     | Multipart (`file`, `pages`) -> PDF with only those pages |
+//! | POST   | `/api/upscale`       | Multipart (`file`, `scale`, `mode`, optional `target`, `options`) -> bigger image |
 //! | GET    | everything else      | The embedded web UI                               |
 
 mod api;
@@ -63,6 +64,7 @@ pub struct AppState {
     pub jobs: Arc<Semaphore>,
     /// Is qpdf installed (needed for PDF merge/split)?
     pub pdf_tools: bool,
+    pub upscaler: Arc<akarbox_core::upscale::Upscaler>,
 }
 
 pub fn router(state: AppState, config: &Config) -> Router {
@@ -77,6 +79,7 @@ pub fn router(state: AppState, config: &Config) -> Router {
         .route("/api/convert", post(api::convert))
         .route("/api/pdf/merge", post(api::pdf_merge))
         .route("/api/pdf/split", post(api::pdf_split))
+        .route("/api/upscale", post(api::upscale))
         .layer(DefaultBodyLimit::max(config.max_upload_bytes))
         .fallback(assets::static_handler)
         .layer(TraceLayer::new_for_http())
@@ -86,10 +89,15 @@ pub fn router(state: AppState, config: &Config) -> Router {
 /// Build the registry and serve until the process is stopped.
 pub async fn serve(listener: tokio::net::TcpListener, config: Config) -> std::io::Result<()> {
     // Probing for tools touches the filesystem, so do it off the async threads.
-    let (registry, pdf_tools) =
-        tokio::task::spawn_blocking(|| (Registry::with_builtin(), akarbox_core::pdf::available()))
-            .await
-            .expect("registry setup panicked");
+    let (registry, pdf_tools, upscaler) = tokio::task::spawn_blocking(|| {
+        (
+            Registry::with_builtin(),
+            akarbox_core::pdf::available(),
+            akarbox_core::upscale::Upscaler::detect(),
+        )
+    })
+    .await
+    .expect("registry setup panicked");
     if !pdf_tools {
         tracing::warn!("qpdf not installed: PDF merge/split disabled");
     }
@@ -97,6 +105,7 @@ pub async fn serve(listener: tokio::net::TcpListener, config: Config) -> std::io
         registry: Arc::new(registry),
         jobs: Arc::new(Semaphore::new(config.max_jobs)),
         pdf_tools,
+        upscaler: Arc::new(upscaler),
     };
     axum::serve(listener, router(state, &config)).await
 }

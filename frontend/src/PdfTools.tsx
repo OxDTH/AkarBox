@@ -1,19 +1,66 @@
 import { useEffect, useRef, useState } from "react";
-import { mergePdfs, splitPdf, type Result } from "./api";
-import { DropZone, ErrorCard, Progress, ResultCard, type Done } from "./components";
-import { formatBytes, newId } from "./util";
+import { mergePdfs, splitPdf, type Info, type Result } from "./api";
+import { DropBox, Notice, Progress, useFileDrop, useFilePicker } from "./components";
+import { Converter } from "./Converter";
+import { formatBytes, isPdf, newId, sizeChange } from "./util";
 
-const isPdf = (f: File) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf");
+export type PdfTool = "merge" | "split" | "compress" | "images";
 
-/** Shared state machine for "upload, wait, show result or error". */
+const TOOLS: { id: PdfTool; label: string; needsQpdf?: boolean }[] = [
+  { id: "merge", label: "Merge", needsQpdf: true },
+  { id: "split", label: "Extract pages", needsQpdf: true },
+  { id: "compress", label: "Compress" },
+  { id: "images", label: "To images" },
+];
+
+/** Merge, extract pages, compress, and turn pages into images. */
+export function PdfTools({ info, tool, onTool }: { info: Info | null; tool: PdfTool; onTool: (t: PdfTool) => void }) {
+  const tools = TOOLS.filter((t) => !t.needsQpdf || info?.pdf_tools);
+  const active = tools.some((t) => t.id === tool) ? tool : tools[0]?.id;
+
+  return (
+    <div className="stack">
+      <div className="page-head">
+        <h1>PDF tools</h1>
+        <div className="tabs" role="tablist" aria-label="PDF tools">
+          {tools.map((t) => (
+            <button key={t.id} role="tab" aria-selected={active === t.id} onClick={() => onTool(t.id)}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {!info?.pdf_tools && info && <Notice kind="info">Merging and extracting pages need qpdf, which isn't installed on this server.</Notice>}
+
+      {active === "merge" && <Merge />}
+      {active === "split" && <Split />}
+      {active === "compress" && (
+        <Converter
+          key="compress"
+          info={info}
+          preset={{ accept: ".pdf", target: "same", lockTarget: true, title: "Compress PDFs", hint: "Images inside are recompressed; text stays selectable. Open a file's settings to set a size limit." }}
+        />
+      )}
+      {active === "images" && (
+        <Converter
+          key="images"
+          info={info}
+          preset={{ accept: ".pdf", target: "png", title: "Turn PDF pages into images", hint: "Every page becomes one image. Several pages arrive as a ZIP." }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Upload, wait, then show the result or an error. */
 function useJob() {
   const [state, setState] = useState<
-    { kind: "idle" } | { kind: "working"; upload: number } | { kind: "done"; result: Done } | { kind: "error"; message: string }
+    { kind: "idle" } | { kind: "working"; upload: number } | { kind: "done"; url: string; fileName: string; size: number } | { kind: "error"; message: string }
   >({ kind: "idle" });
   const abort = useRef<AbortController | null>(null);
 
   useEffect(() => () => {
-    if (state.kind === "done") URL.revokeObjectURL(state.result.url);
+    if (state.kind === "done") URL.revokeObjectURL(state.url);
   }, [state]);
 
   async function run(job: (progress: (f: number) => void, signal: AbortSignal) => Promise<Result>) {
@@ -22,50 +69,67 @@ function useJob() {
     setState({ kind: "working", upload: 0 });
     try {
       const { blob, fileName } = await job((upload) => setState({ kind: "working", upload }), controller.signal);
-      setState({ kind: "done", result: { url: URL.createObjectURL(blob), fileName, size: blob.size } });
+      setState({ kind: "done", url: URL.createObjectURL(blob), fileName, size: blob.size });
     } catch (e) {
-      if ((e as Error).name === "AbortError") setState({ kind: "idle" });
-      else setState({ kind: "error", message: (e as Error).message });
+      setState((e as Error).name === "AbortError" ? { kind: "idle" } : { kind: "error", message: (e as Error).message });
     }
   }
   return { state, run, reset: () => setState({ kind: "idle" }), cancel: () => abort.current?.abort() };
 }
 
-function JobStatus({ job }: { job: ReturnType<typeof useJob> }) {
-  const { state } = job;
-  if (state.kind === "working")
+function JobResult({ job, before }: { job: ReturnType<typeof useJob>; before?: number }) {
+  const s = job.state;
+  if (s.kind === "working")
     return (
-      <div className="row">
-        <Progress upload={state.upload} />
-        <button className="button secondary" onClick={job.cancel}>
+      <div className="queue-actions">
+        <Progress upload={s.upload} />
+        <button className="button" onClick={job.cancel}>
           Cancel
         </button>
       </div>
     );
-  if (state.kind === "done") return <ResultCard result={state.result} />;
-  if (state.kind === "error") return <ErrorCard message={state.message} />;
+  if (s.kind === "error") return <Notice kind="error">{s.message}</Notice>;
+  if (s.kind === "done")
+    return (
+      <div className="result frame">
+        <div className="row-main">
+          <span className="name">{s.fileName}</span>
+          <span className="muted small">{before !== undefined ? sizeChange(before, s.size) : formatBytes(s.size)}</span>
+        </div>
+        <a className="button primary" href={s.url} download={s.fileName}>
+          Download
+        </a>
+      </div>
+    );
   return null;
 }
 
-export function MergeView() {
-  const [files, setFiles] = useState<{ id: string; file: File }[]>([]);
+function usePdfInput(onPdfs: (files: File[]) => void, multiple: boolean) {
   const [rejected, setRejected] = useState<string[]>([]);
+  const take = (files: File[]) => {
+    setRejected(files.filter((f) => !isPdf(f)).map((f) => f.name));
+    const pdfs = files.filter(isPdf);
+    if (pdfs.length) onPdfs(multiple ? pdfs : pdfs.slice(0, 1));
+  };
+  return { rejected, take, picker: useFilePicker(take, { multiple, accept: ".pdf,application/pdf" }), drop: useFileDrop(take) };
+}
+
+function Merge() {
+  const [pdfs, setPdfs] = useState<{ id: string; file: File }[]>([]);
   const [dragging, setDragging] = useState<number | null>(null);
   const job = useJob();
   const working = job.state.kind === "working";
-
-  function add(list: File[]) {
-    setRejected(list.filter((f) => !isPdf(f)).map((f) => f.name));
-    setFiles((cur) => [...cur, ...list.filter(isPdf).map((file) => ({ id: newId(), file }))]);
+  const { rejected, take, picker, drop } = usePdfInput((files) => {
+    setPdfs((cur) => [...cur, ...files.map((file) => ({ id: newId(), file }))]);
     job.reset();
-  }
+  }, true);
 
   function move(from: number, to: number) {
-    if (to < 0 || to >= files.length || from === to) return;
-    setFiles((cur) => {
+    if (to < 0 || to >= pdfs.length || from === to) return;
+    setPdfs((cur) => {
       const next = [...cur];
-      const [item] = next.splice(from, 1);
-      next.splice(to, 0, item);
+      const [x] = next.splice(from, 1);
+      next.splice(to, 0, x);
       return next;
     });
     job.reset();
@@ -73,161 +137,140 @@ export function MergeView() {
 
   return (
     <>
-      <DropZone onFiles={add} multiple accept="application/pdf,.pdf" compact={files.length > 0} disabled={working}>
-        {files.length ? (
-          <span className="muted small">Drop or click to add more PDFs</span>
-        ) : (
-          <>
-            <strong>Drop PDFs to merge</strong>
-            <span className="muted">or click to browse · you can reorder them next</span>
-          </>
-        )}
-      </DropZone>
-      {rejected.length > 0 && <ErrorCard message={`Not a PDF, skipped: ${rejected.join(", ")}`} />}
-
-      {files.length > 0 && (
-        <section className="card">
-          <div className="row between">
-            <h2>Merge order</h2>
-            <span className="muted small">Drag rows or use the arrows</span>
-          </div>
-          <ol className="file-list">
-            {files.map(({ id, file }, i) => (
+      {picker.input}
+      {rejected.length > 0 && <Notice kind="error">Skipped, not a PDF: {rejected.join(", ")}</Notice>}
+      {pdfs.length === 0 ? (
+        <DropBox title="Merge PDFs into one" hint="Select two or more. You can put them in order next." button="Select PDFs" accept=".pdf,application/pdf" onFiles={take} />
+      ) : (
+        <section className={"queue frame" + (drop.over ? " over" : "")} {...drop.handlers} aria-label="PDFs to merge, in order">
+          <ol className="rows">
+            {pdfs.map(({ id, file }, i) => (
               <li
                 key={id}
-                className={"file-row draggable" + (dragging === i ? " dragging" : "")}
+                className={"row" + (dragging === i ? " dragging" : "")}
                 draggable={!working}
                 onDragStart={() => setDragging(i)}
                 onDragOver={(e) => {
+                  if (dragging === null) return;
                   e.preventDefault();
-                  if (dragging !== null && dragging !== i) {
+                  if (dragging !== i) {
                     move(dragging, i);
                     setDragging(i);
                   }
                 }}
                 onDragEnd={() => setDragging(null)}
               >
-                <span className="order">{i + 1}</span>
-                <div className="file-info">
-                  <strong className="filename">{file.name}</strong>
+                <div className="thumb" aria-hidden="true">
+                  <span className="code">{i + 1}</span>
+                </div>
+                <div className="row-main">
+                  <span className="name">{file.name}</span>
                   <span className="muted small">{formatBytes(file.size)}</span>
                 </div>
-                <div className="file-actions">
-                  <button className="icon-button" aria-label="Move up" disabled={working || i === 0} onClick={() => move(i, i - 1)}>
-                    ↑
+                <div className="row-controls">
+                  <button className="icon-button" aria-label={`Move ${file.name} up`} disabled={working || i === 0} onClick={() => move(i, i - 1)}>
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <path d="M4 10l4-4 4 4" />
+                    </svg>
                   </button>
-                  <button
-                    className="icon-button"
-                    aria-label="Move down"
-                    disabled={working || i === files.length - 1}
-                    onClick={() => move(i, i + 1)}
-                  >
-                    ↓
+                  <button className="icon-button" aria-label={`Move ${file.name} down`} disabled={working || i === pdfs.length - 1} onClick={() => move(i, i + 1)}>
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <path d="M4 6l4 4 4-4" />
+                    </svg>
                   </button>
                   <button
                     className="icon-button"
                     aria-label={`Remove ${file.name}`}
                     disabled={working}
                     onClick={() => {
-                      setFiles((cur) => cur.filter((f) => f.id !== id));
+                      setPdfs((cur) => cur.filter((p) => p.id !== id));
                       job.reset();
                     }}
                   >
-                    ✕
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <path d="M3 3l10 10M13 3L3 13" />
+                    </svg>
                   </button>
                 </div>
               </li>
             ))}
           </ol>
-          <div className="row actions">
-            <button
-              className="button"
-              disabled={files.length < 2 || working}
-              onClick={() => job.run((p, s) => mergePdfs(files.map((f) => f.file), p, s))}
-            >
-              {files.length < 2 ? "Add at least 2 PDFs" : `Merge ${files.length} PDFs`}
+          <div className="queue-actions">
+            <button className="button" onClick={picker.open} disabled={working}>
+              Add more PDFs
             </button>
-            {!working && (
-              <button className="link" onClick={() => (setFiles([]), job.reset())}>
-                Clear
-              </button>
-            )}
+            <span className="spacer" />
+            <button className="button primary" disabled={pdfs.length < 2 || working} onClick={() => job.run((p, s) => mergePdfs(pdfs.map((x) => x.file), p, s))}>
+              {pdfs.length < 2 ? "Add a second PDF" : `Merge ${pdfs.length} PDFs`}
+            </button>
           </div>
+          <p className="muted small hint-right">Drag the rows or use the arrows to set the order.</p>
         </section>
       )}
-      <JobStatus job={job} />
+      <JobResult job={job} />
     </>
   );
 }
 
-export function SplitView() {
+function Split() {
   const [file, setFile] = useState<File | null>(null);
   const [pages, setPages] = useState("");
-  const [rejected, setRejected] = useState<string | null>(null);
   const job = useJob();
   const working = job.state.kind === "working";
+  const { rejected, take, picker, drop } = usePdfInput(([f]) => {
+    setFile(f);
+    job.reset();
+  }, false);
 
   return (
     <>
-      <DropZone
-        accept="application/pdf,.pdf"
-        compact={!!file}
-        disabled={working}
-        onFiles={([f]) => {
-          job.reset();
-          if (isPdf(f)) {
-            setFile(f);
-            setRejected(null);
-          } else setRejected(`${f.name} is not a PDF.`);
-        }}
-      >
-        {file ? (
-          <>
-            <strong className="filename">{file.name}</strong>
-            <span className="muted small">{formatBytes(file.size)} · click or drop to choose another PDF</span>
-          </>
-        ) : (
-          <>
-            <strong>Drop a PDF</strong>
-            <span className="muted">to keep only the pages you need</span>
-          </>
-        )}
-      </DropZone>
-      {rejected && <ErrorCard message={rejected} />}
-
-      {file && (
-        <section className="card">
+      {picker.input}
+      {rejected.length > 0 && <Notice kind="error">{rejected[0]} isn't a PDF.</Notice>}
+      {!file ? (
+        <DropBox title="Keep only the pages you need" hint="Select one PDF, then type the pages to keep." button="Select a PDF" accept=".pdf,application/pdf" multiple={false} onFiles={take} />
+      ) : (
+        <section className="queue frame" {...drop.handlers}>
+          <div className="row">
+            <div className="thumb" aria-hidden="true">
+              <span className="code">pdf</span>
+            </div>
+            <div className="row-main">
+              <span className="name">{file.name}</span>
+              <span className="muted small">{formatBytes(file.size)}</span>
+            </div>
+            <div className="row-controls">
+              <button className="button quiet" onClick={picker.open} disabled={working}>
+                Choose another
+              </button>
+            </div>
+          </div>
           <form
-            className="stack"
+            className="split-form"
             onSubmit={(e) => {
               e.preventDefault();
               if (pages.trim()) job.run((p, s) => splitPdf(file, pages, p, s));
             }}
           >
-            <label className="stack tight">
-              <span>
-                <strong>Pages to keep</strong>
-              </span>
+            <label className="field" htmlFor="split-pages">
+              <span>Pages to keep</span>
               <input
-                className="text-input"
-                placeholder="e.g. 1-3, 5, 8-end"
+                id="split-pages"
+                placeholder="1-3, 5, 8-end"
                 value={pages}
                 onChange={(e) => {
                   setPages(e.target.value);
-                  if (job.state.kind !== "working") job.reset();
+                  if (!working) job.reset();
                 }}
               />
-              <span className="muted small">Use commas between pages and dashes for ranges. “end” means the last page.</span>
+              <span className="muted small">Commas between pages, a dash for ranges, “end” for the last page.</span>
             </label>
-            <div className="row actions">
-              <button className="button" type="submit" disabled={!pages.trim() || working}>
-                Extract pages
-              </button>
-            </div>
+            <button className="button primary" type="submit" disabled={!pages.trim() || working}>
+              Extract pages
+            </button>
           </form>
         </section>
       )}
-      <JobStatus job={job} />
+      <JobResult job={job} before={file?.size} />
     </>
   );
 }
