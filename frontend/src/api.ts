@@ -45,14 +45,12 @@ export interface Info {
  * nothing to install: say that instead of suggesting it.
  */
 export function upscalerNote(info: Info): string {
-  if (info.upscaler === "realesrgan") return "AI upscaling with Real-ESRGAN: detail is redrawn, not just stretched.";
-  if (!info.upscaler) return "Upscaling isn't available: ImageMagick isn't installed on this server.";
+  if (info.upscaler === "realesrgan") return "AI upscaling (Real-ESRGAN) — redraws and sharpens fine detail.";
+  if (!info.upscaler) return "Upscaling isn't available right now.";
   const arm = info.arch === "aarch64" || info.arch === "arm";
-  if (info.docker && arm)
-    return "Basic upscaling (a sharp Lanczos enlargement) is used here. AI upscaling with Real-ESRGAN runs on x86_64 servers and natively on macOS, but not in Docker on ARM (such as Apple Silicon).";
-  if (info.docker)
-    return "Basic upscaling (a sharp Lanczos enlargement) is used here. This Docker image was built without Real-ESRGAN; rebuild it with WITH_REALESRGAN=true for AI upscaling.";
-  return "Basic upscaling: a sharp Lanczos enlargement. Install Real-ESRGAN on the server for AI upscaling that redraws detail.";
+  if (info.docker && arm) return "Standard upscaling — AI upscaling isn't available in ARM Docker.";
+  if (info.docker) return "Standard upscaling — rebuild with WITH_REALESRGAN=true for AI upscaling.";
+  return "Standard upscaling — install Real-ESRGAN for AI upscaling.";
 }
 
 export type Compression = "light" | "balanced" | "strong";
