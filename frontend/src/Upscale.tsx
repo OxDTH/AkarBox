@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { detect, upscale, type Format, type Info } from "./api";
+import { detect, upscale, upscalerNote, type Format, type Info } from "./api";
 import { DropBox, Notice, Progress, usePasteFiles } from "./components";
 import { useMediaInfo } from "./media";
 import { formatBytes, isUnsupportedError, sizeChange, unsupportedText } from "./util";
@@ -86,9 +86,7 @@ export function Upscale({ info }: { info: Info | null }) {
       </div>
       {info && (
         <Notice kind="info">
-          {info.upscaler === "realesrgan"
-            ? "AI upscaling with Real-ESRGAN: detail is redrawn, not just stretched."
-            : "Basic upscaling: a sharp Lanczos enlargement. Install Real-ESRGAN on the server for AI upscaling that redraws detail."}
+          {upscalerNote(info)}
         </Notice>
       )}
       {notImage && <Notice kind="error">{notImage}</Notice>}

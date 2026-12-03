@@ -31,6 +31,10 @@ pub struct Info {
     hardware_video: Option<&'static str>,
     /// Upscaling engine: `"realesrgan"`, `"basic"` (ImageMagick), or none.
     upscaler: Option<&'static str>,
+    /// CPU architecture the server runs on, e.g. `"x86_64"` or `"aarch64"`.
+    arch: &'static str,
+    /// Running inside the AkarBox Docker image (it sets `AKARBOX_DOCKER=1`).
+    docker: bool,
 }
 
 pub async fn info(State(state): State<AppState>) -> Json<Info> {
@@ -43,7 +47,15 @@ pub async fn info(State(state): State<AppState>) -> Json<Info> {
         outputs: state.registry.output_formats(),
         hardware_video: state.registry.hardware_video(),
         upscaler: state.upscaler.engine(),
+        arch: std::env::consts::ARCH,
+        docker: in_docker(),
     })
+}
+
+/// Our Dockerfile sets `AKARBOX_DOCKER=1`; `/.dockerenv` covers other images.
+fn in_docker() -> bool {
+    std::env::var_os("AKARBOX_DOCKER").is_some_and(|v| v == "1")
+        || std::path::Path::new("/.dockerenv").exists()
 }
 
 pub async fn targets(

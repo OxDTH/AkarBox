@@ -4,7 +4,7 @@ import { DropBox, Modal, Progress, useFileDrop, useFilePicker, usePasteFiles } f
 import { choicesFromTargets, Dropdown, FormatPanel, FormatPicker, type Choice } from "./FormatPicker";
 import { Chevron, ConvertArrows, FileIcon } from "./icons";
 import { useMediaInfo } from "./media";
-import { groupsFor, hasOptions, OptionsFields } from "./OptionsPanel";
+import { groupsFor, hasOptions, mergeGroups, OptionsFields } from "./OptionsPanel";
 import { extensionLabel, formatBytes, isUnsupportedError, newId, runLimited, saveBlob, sizeChange, unsupportedText, zipBlobs } from "./util";
 
 /** How many files convert at the same time. */
@@ -47,6 +47,10 @@ export function Converter({ info, preset, withHero, acceptPaste }: { info: Info 
   const [picking, setPicking] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [zipping, setZipping] = useState(false);
+  // Rows ticked with their checkbox. Bulk actions apply to these, or to every
+  // file when nothing is ticked.
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [bulk, setBulk] = useState<"format" | "settings" | null>(null);
   // "convert [from] to [to]" choice made before any file is added.
   const [want, setWant] = useState<{ from: string; to: string }>({ from: "", to: "" });
   const abort = useRef<AbortController | null>(null);
@@ -93,17 +97,29 @@ export function Converter({ info, preset, withHero, acceptPaste }: { info: Info 
   const picker = useFilePicker(add, { accept });
   const drop = useFileDrop(add);
 
-  function remove(id: string) {
-    const it = items.find((x) => x.id === id);
-    if (it?.result) URL.revokeObjectURL(it.result.url);
-    setItems((list) => list.filter((x) => x.id !== id));
+  function removeMany(ids: Set<string>) {
+    items.filter((x) => ids.has(x.id)).forEach((it) => it.result && URL.revokeObjectURL(it.result.url));
+    setItems((list) => list.filter((x) => !ids.has(x.id)));
+    setSelected((sel) => new Set([...sel].filter((id) => !ids.has(id))));
   }
+  const remove = (id: string) => removeMany(new Set([id]));
 
   function clear() {
     abort.current?.abort();
     items.forEach((it) => it.result && URL.revokeObjectURL(it.result.url));
     setItems([]);
+    setSelected(new Set());
   }
+
+  function toggle(id: string) {
+    setSelected((sel) => {
+      const next = new Set(sel);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+  const selectWhere = (keep: (it: Item) => boolean) => setSelected(new Set(items.filter(keep).map((it) => it.id)));
 
   /** A changed format or setting makes an earlier result stale. */
   function change(id: string, patch: Partial<Item>) {
@@ -115,7 +131,7 @@ export function Converter({ info, preset, withHero, acceptPaste }: { info: Info 
   async function run() {
     const controller = new AbortController();
     abort.current = controller;
-    const todo = items.filter((it) => it.target && it.targets.length && (it.status === "ready" || it.status === "error"));
+    const todo = scope.filter(convertible);
     await runLimited(todo, PARALLEL, async (it) => {
       if (controller.signal.aborted) return;
       update(it.id, { status: "working", upload: 0, error: undefined });
@@ -128,19 +144,22 @@ export function Converter({ info, preset, withHero, acceptPaste }: { info: Info 
     });
   }
 
-  async function downloadAll() {
+  async function downloadZip(from: Item[]) {
     setZipping(true);
     try {
-      const done = items.filter((it) => it.result).map((it) => ({ name: it.result!.fileName, blob: it.result!.blob }));
+      const done = from.filter((it) => it.result).map((it) => ({ name: it.result!.fileName, blob: it.result!.blob }));
       saveBlob(await zipBlobs(done), "akarbox-converted.zip");
     } finally {
       setZipping(false);
     }
   }
 
+  // What bulk actions work on: the ticked rows, or every row if none is ticked.
+  const ticked = items.filter((it) => selected.has(it.id));
+  const scope = ticked.length ? ticked : items;
   const working = items.some((it) => it.status === "working");
-  const pending = items.filter((it) => it.target && it.targets.length && (it.status === "ready" || it.status === "error")).length;
-  const needsFormat = items.filter((it) => it.status === "ready" && !it.target).length;
+  const pending = scope.filter(convertible).length;
+  const needsFormat = scope.filter((it) => it.status === "ready" && !it.target).length;
   const done = items.filter((it) => it.status === "done").length;
   const pickingItem = items.find((it) => it.id === picking);
   const editingItem = items.find((it) => it.id === editing);
@@ -177,11 +196,28 @@ export function Converter({ info, preset, withHero, acceptPaste }: { info: Info 
   return (
     <section className={"queue frame" + (drop.over ? " over" : "")} {...drop.handlers} aria-label="Files to convert">
       {picker.input}
+      {items.length > 1 && (
+        <BulkBar
+          items={items}
+          ticked={ticked}
+          busy={working}
+          lockTarget={preset?.lockTarget}
+          zipping={zipping}
+          onSelect={selectWhere}
+          onFormat={() => setBulk("format")}
+          onSettings={() => setBulk("settings")}
+          onZip={() => downloadZip(ticked)}
+          onRemove={() => removeMany(new Set(ticked.map((it) => it.id)))}
+        />
+      )}
       <ul className="rows">
         {items.map((it) => (
           <Row
             key={it.id}
             item={it}
+            checkable={items.length > 1}
+            checked={selected.has(it.id)}
+            onToggle={() => toggle(it.id)}
             lockTarget={preset?.lockTarget}
             onPick={() => setPicking(it.id)}
             onSettings={() => setEditing(it.id)}
@@ -201,7 +237,7 @@ export function Converter({ info, preset, withHero, acceptPaste }: { info: Info 
           </button>
         )}
         {done > 1 && (
-          <button className="button" onClick={downloadAll} disabled={zipping}>
+          <button className="button" onClick={() => downloadZip(items)} disabled={zipping}>
             {zipping ? "Zipping" : `Download all as ZIP`}
           </button>
         )}
@@ -211,13 +247,14 @@ export function Converter({ info, preset, withHero, acceptPaste }: { info: Info 
           </button>
         ) : (
           <button className="button primary" onClick={run} disabled={pending === 0}>
-            {pending > 1 ? `Convert ${pending} files` : "Convert"}
+            {ticked.length ? `Convert selected (${pending})` : pending > 1 ? `Convert ${pending} files` : "Convert"}
           </button>
         )}
       </div>
       {needsFormat > 0 && !working && (
         <p className="muted small hint-right">
-          Choose an output format for {needsFormat === 1 ? "the file" : `${needsFormat} files`} first.
+          Choose an output format for {needsFormat === 1 ? "the file" : `${needsFormat} files`} first
+          {!preset?.lockTarget && items.length > 1 ? ", or use Set format above." : "."}
         </p>
       )}
 
@@ -229,6 +266,31 @@ export function Converter({ info, preset, withHero, acceptPaste }: { info: Info 
           targets={pickingItem.targets}
           current={pickingItem.target}
           onPick={(ext) => change(pickingItem.id, { target: ext })}
+        />
+      )}
+      {bulk === "format" && (
+        <Modal open onClose={() => setBulk(null)} title={`Set format for ${ticked.length ? `${scope.length} selected` : `all ${scope.length}`} files`} wide>
+          <FormatPanel
+            choices={commonChoices(scope)}
+            current={null}
+            onPick={(pick) => {
+              scope.forEach((it) => {
+                const ext = pick === SAME ? it.format?.ext : pick;
+                if (ext && it.targets.some((t) => t.format.ext === ext)) change(it.id, { target: ext });
+              });
+              setBulk(null);
+            }}
+          />
+        </Modal>
+      )}
+      {bulk === "settings" && (
+        <BulkSettings
+          items={scope}
+          onClose={() => setBulk(null)}
+          onApply={(options) => {
+            scope.forEach((it) => it.target && change(it.id, { options }));
+            setBulk(null);
+          }}
         />
       )}
       {editingItem && (
@@ -322,7 +384,25 @@ function FormatPair({ info, want, setWant }: { info: Info | null; want: { from: 
   );
 }
 
-function Row({ item, lockTarget, onPick, onSettings, onRemove }: { item: Item; lockTarget?: boolean; onPick: () => void; onSettings: () => void; onRemove: () => void }) {
+function Row({
+  item,
+  checkable,
+  checked,
+  onToggle,
+  lockTarget,
+  onPick,
+  onSettings,
+  onRemove,
+}: {
+  item: Item;
+  checkable: boolean;
+  checked: boolean;
+  onToggle: () => void;
+  lockTarget?: boolean;
+  onPick: () => void;
+  onSettings: () => void;
+  onRemove: () => void;
+}) {
   const { thumb, meta } = useMediaInfo(item.file, item.format);
   const target = item.targets.find((t) => t.format.ext === item.target);
   const settings = hasOptions(groupsFor(item.format, target));
@@ -330,7 +410,13 @@ function Row({ item, lockTarget, onPick, onSettings, onRemove }: { item: Item; l
   const same = item.target && item.target === item.format?.ext;
 
   return (
-    <li className={"row" + (item.status === "done" ? " done" : "")}>
+    <li className={"row" + (item.status === "done" ? " done" : "") + (checkable ? " checkable" : "") + (checked ? " selected" : "")}>
+      {checkable && (
+        <label className="row-check">
+          <input type="checkbox" checked={checked} onChange={onToggle} />
+          <span className="sr-only">Select {item.file.name}</span>
+        </label>
+      )}
       <div className="thumb" aria-hidden="true">
         {thumb ? <img src={thumb} alt="" width={44} height={44} /> : <span className="code">{item.format?.ext ?? (item.unsupported ? extensionLabel(item.file.name).slice(1) || "?" : "…")}</span>}
       </div>
@@ -407,6 +493,135 @@ function SettingsDialog({ item, count, onClose, onChange, onApplyAll }: { item: 
         )}
         <button className="button primary" onClick={onClose}>
           Done
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+const SAME = "same";
+
+/** Can this file be converted now (has a format and isn't busy or done)? */
+function convertible(it: Item): boolean {
+  return Boolean(it.target) && it.targets.length > 0 && (it.status === "ready" || it.status === "error");
+}
+
+/** Output formats every one of `items` can be converted to. */
+function commonChoices(items: Item[]): Choice[] {
+  const usable = items.filter((it) => it.targets.length > 0);
+  if (usable.length === 0) return [];
+  const lists = usable.map((it) => choicesFromTargets(it.targets, it.format).filter((c) => !c.same));
+  const common = lists[0].filter((c) => lists.every((l) => l.some((o) => o.ext === c.ext)));
+  // "Make smaller" means a different format per file, so offer it separately.
+  const allCompress = usable.every((it) => it.targets.some((t) => t.format.ext === it.format?.ext));
+  if (allCompress) {
+    common.push({ ext: SAME, name: "Keep each file's format, make it smaller", category: usable[0].format!.category, same: true, label: "KEEP FORMAT" });
+  }
+  return common;
+}
+
+/** Tick boxes for many files at once, and act on the ticked ones. */
+function BulkBar({
+  items,
+  ticked,
+  busy,
+  lockTarget,
+  zipping,
+  onSelect,
+  onFormat,
+  onSettings,
+  onZip,
+  onRemove,
+}: {
+  items: Item[];
+  ticked: Item[];
+  busy: boolean;
+  lockTarget?: boolean;
+  zipping: boolean;
+  onSelect: (keep: (it: Item) => boolean) => void;
+  onFormat: () => void;
+  onSettings: () => void;
+  onZip: () => void;
+  onRemove: () => void;
+}) {
+  const scope = ticked.length ? ticked : items;
+  const all = ticked.length === items.length;
+  const failed = items.filter((it) => it.status === "error" && !it.unsupported).length;
+  const done = items.filter((it) => it.status === "done").length;
+  const formats = commonChoices(scope).length > 0;
+  const settings = hasOptions(mergeGroups(scope.map((it) => groupsFor(it.format, it.targets.find((t) => t.format.ext === it.target)))));
+  const checkbox = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (checkbox.current) checkbox.current.indeterminate = ticked.length > 0 && !all;
+  }, [ticked.length, all]);
+
+  return (
+    <div className="bulk-bar" role="toolbar" aria-label="Selected files">
+      <label className="row-check">
+        <input ref={checkbox} type="checkbox" checked={all} onChange={() => onSelect(() => !all)} disabled={busy} />
+        <span className="sr-only">Select all files</span>
+      </label>
+      <span className="bulk-count">{ticked.length ? `${ticked.length} of ${items.length} selected` : `${items.length} files`}</span>
+      <span className="bulk-filters">
+        <button className="link" onClick={() => onSelect(() => true)} disabled={busy}>
+          All
+        </button>
+        <button className="link" onClick={() => onSelect(() => false)} disabled={busy || ticked.length === 0}>
+          None
+        </button>
+        {failed > 0 && (
+          <button className="link" onClick={() => onSelect((it) => it.status === "error" && !it.unsupported)} disabled={busy}>
+            Failed ({failed})
+          </button>
+        )}
+        {done > 0 && (
+          <button className="link" onClick={() => onSelect((it) => it.status === "done")} disabled={busy}>
+            Done ({done})
+          </button>
+        )}
+      </span>
+      <span className="spacer" />
+      {!lockTarget && (
+        <button className="button small" onClick={onFormat} disabled={busy || !formats} title={formats ? undefined : "These files have no output format in common"}>
+          Set format{ticked.length ? "" : " for all"}
+        </button>
+      )}
+      <button className="button small" onClick={onSettings} disabled={busy || !settings} title={settings ? undefined : "Choose an output format first"}>
+        Settings{ticked.length ? "" : " for all"}
+      </button>
+      {ticked.length > 0 && (
+        <>
+          <button className="button small" onClick={onZip} disabled={zipping || !ticked.some((it) => it.status === "done")}>
+            {zipping ? "Zipping" : "Download as ZIP"}
+          </button>
+          <button className="button small quiet" onClick={onRemove} disabled={busy}>
+            Remove
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** One set of settings for several files (each uses the parts that apply to it). */
+function BulkSettings({ items, onClose, onApply }: { items: Item[]; onClose: () => void; onApply: (o: Options) => void }) {
+  const withTarget = items.filter((it) => it.target);
+  const groups = mergeGroups(withTarget.map((it) => groupsFor(it.format, it.targets.find((t) => t.format.ext === it.target))));
+  const [options, setOptions] = useState<Options>(withTarget[0]?.options ?? {});
+  return (
+    <Modal open onClose={onClose} title={`Settings for ${withTarget.length} files`}>
+      <p className="muted small">Each file uses the settings that apply to its conversion and ignores the rest.</p>
+      <OptionsFields id="opt-bulk" groups={groups} options={options} onChange={setOptions} />
+      <div className="modal-actions">
+        <button className="button quiet" onClick={() => setOptions({})}>
+          Reset
+        </button>
+        <span className="spacer" />
+        <button className="button" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="button primary" onClick={() => onApply(options)}>
+          Apply to {withTarget.length} files
         </button>
       </div>
     </Modal>

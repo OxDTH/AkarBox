@@ -14,6 +14,21 @@ export const NO_OPTIONS: OptionGroups = { image: false, audio: false, video: fal
 
 export const hasOptions = (g: OptionGroups) => Object.values(g).some(Boolean);
 
+/** Settings that apply to at least one of several conversions. */
+export function mergeGroups(list: OptionGroups[]): OptionGroups {
+  return list.reduce(
+    (acc, g) => ({
+      image: acc.image || g.image,
+      audio: acc.audio || g.audio,
+      video: acc.video || g.video,
+      pdfRender: acc.pdfRender || g.pdfRender,
+      compression: acc.compression || g.compression,
+      targetSize: acc.targetSize || g.targetSize,
+    }),
+    NO_OPTIONS,
+  );
+}
+
 /** Work out the groups for one `source -> target` conversion. */
 export function groupsFor(source: Format | undefined, target: Target | undefined): OptionGroups {
   if (!source || !target) return NO_OPTIONS;

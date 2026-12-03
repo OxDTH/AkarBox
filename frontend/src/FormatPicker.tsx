@@ -10,6 +10,8 @@ export interface Choice {
   name: string;
   category: Category;
   same?: boolean;
+  /** Text on the button, if not the extension (e.g. "KEEP FORMAT"). */
+  label?: string;
 }
 
 const COMPRESS = "compress";
@@ -66,7 +68,7 @@ export function FormatPanel({ choices, current, onPick, first }: { choices: Choi
           {list.length === 0 && <p className="muted small">No format matches “{query}”.</p>}
           {list.map((c) => (
             <button key={c.ext} aria-pressed={c.ext === current} title={c.same ? `${c.name}, smaller file` : c.name} onClick={() => onPick(c.ext)}>
-              {c.ext.toUpperCase()}
+              {c.label ?? c.ext.toUpperCase()}
             </button>
           ))}
         </div>

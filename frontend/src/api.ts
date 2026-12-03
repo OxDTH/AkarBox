@@ -33,6 +33,24 @@ export interface Info {
   hardware_video: string | null;
   /** Upscaling engine: "realesrgan" (AI), "basic" (ImageMagick) or null. */
   upscaler: "realesrgan" | "basic" | null;
+  /** CPU architecture of the server, e.g. "x86_64" or "aarch64". */
+  arch: string;
+  /** True when running inside the AkarBox Docker image. */
+  docker: boolean;
+}
+
+/**
+ * One sentence about upscaling on this server. Real-ESRGAN only ships for
+ * x86_64 (and natively for macOS), so on an ARM Docker image there is
+ * nothing to install: say that instead of suggesting it.
+ */
+export function upscalerNote(info: Info): string {
+  if (info.upscaler === "realesrgan") return "AI upscaling (Real-ESRGAN) — redraws and sharpens fine detail.";
+  if (!info.upscaler) return "Upscaling isn't available right now.";
+  const arm = info.arch === "aarch64" || info.arch === "arm";
+  if (info.docker && arm) return "Standard upscaling — AI upscaling isn't available in ARM Docker.";
+  if (info.docker) return "Standard upscaling — rebuild with WITH_REALESRGAN=true for AI upscaling.";
+  return "Standard upscaling — install Real-ESRGAN for AI upscaling.";
 }
 
 export type Compression = "light" | "balanced" | "strong";
