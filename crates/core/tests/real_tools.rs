@@ -727,3 +727,37 @@ fn raw_without_preview_gives_a_clear_error() {
         "a 422, not a 500"
     );
 }
+
+/// RAF/ORF files from cameras newer than the installed LibRaw: LibRaw can't
+/// even open them, but the camera's full-size JPEG inside is still usable.
+#[test]
+fn unknown_camera_raw_uses_the_embedded_jpeg() {
+    require!("dcraw_emu", "convert", "identify");
+    let dir = tempfile::tempdir().unwrap();
+    let photo = dir.path().join("photo.jpg");
+    run(Command::new("convert").args(["-size", "640x480", "plasma:", "-quality", "92"]).arg(&photo));
+    let jpeg = std::fs::read(&photo).unwrap();
+
+    // Fujifilm: the header says where the JPEG is.
+    let mut raf = b"FUJIFILMCCD-RAW 0201FF999999".to_vec();
+    raf.resize(160, 0);
+    raf[84..88].copy_from_slice(&160u32.to_be_bytes());
+    raf[88..92].copy_from_slice(&(jpeg.len() as u32).to_be_bytes());
+    raf.extend_from_slice(&jpeg);
+    raf.extend(std::iter::repeat_n(0xA5u8, 4096)); // "sensor data"
+    // Olympus-style: a TIFF-like file with the JPEG somewhere inside.
+    let mut orf = b"IIRO\x08\0\0\0".to_vec();
+    orf.extend(std::iter::repeat_n(0x5Au8, 2048));
+    orf.extend_from_slice(&jpeg);
+    orf.extend(std::iter::repeat_n(0x5Au8, 2048));
+
+    let registry = Registry::with_builtin();
+    for (ext, bytes) in [("raf", raf), ("orf", orf)] {
+        let input = dir.path().join(format!("new-camera.{ext}"));
+        std::fs::write(&input, bytes).unwrap();
+        assert_eq!(detect_format(&format!("x.{ext}"), &header(&input)).unwrap().ext, ext);
+        let (out, _, _w) = convert_with(&registry, &input, ext, "jpg", &Options::default());
+        let size = Command::new("identify").args(["-format", "%wx%h"]).arg(&out).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&size.stdout), "640x480", "{ext}");
+    }
+}
