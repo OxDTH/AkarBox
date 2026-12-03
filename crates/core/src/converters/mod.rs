@@ -20,7 +20,7 @@ pub use heif::Heif;
 pub use imagemagick::ImageMagick;
 pub use libreoffice::LibreOffice;
 pub use pandoc::Pandoc;
-pub use raw::Raw;
+pub use raw::{Raw, Tool as RawTool};
 
 use crate::Converter;
 

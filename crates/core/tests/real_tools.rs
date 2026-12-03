@@ -4,7 +4,7 @@
 //! any other user would (only `pub` items are visible). Each test skips itself
 //! when a tool it needs isn't installed, so `cargo test` works everywhere.
 
-use akarbox_core::converters::{Archive, Ffmpeg, HwEncoder};
+use akarbox_core::converters::{Archive, Ffmpeg, HwEncoder, ImageMagick, Raw, RawTool};
 use akarbox_core::upscale::{Mode, Upscaler};
 use akarbox_core::{detect_format, pdf, Compression, Options, Registry};
 use std::path::{Path, PathBuf};
@@ -630,5 +630,100 @@ fn upscale_accepts_any_image_input() {
     assert_eq!(
         (out.before, out.after, out.ext.as_str()),
         ((40, 30), (80, 60), "webp")
+    );
+}
+
+fn which(program: &str) -> Option<PathBuf> {
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg(format!("command -v {program}"))
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
+}
+
+/// A stand-in for dcraw_emu meeting a camera it doesn't know: it complains on
+/// stderr, writes nothing, and still exits with status 0 (as the real one can).
+fn failing_developer(dir: &Path) -> PathBuf {
+    let path = dir.join("fake_dcraw_emu");
+    std::fs::write(
+        &path,
+        "#!/bin/sh\necho 'Cannot decode file camera.raf' >&2\nexit 0\n",
+    )
+    .unwrap();
+    run(Command::new("chmod").arg("+x").arg(&path));
+    path
+}
+
+fn preview_dng() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/preview.dng")
+}
+
+#[test]
+fn raw_develops_normally_when_libraw_knows_the_camera() {
+    require!("dcraw_emu", "convert", "identify");
+    let registry = Registry::with_builtin();
+    let (out, _, _w) = convert_with(&registry, &preview_dng(), "dng", "png", &Options::default());
+    let size = Command::new("identify")
+        .args(["-format", "%wx%h"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&size.stdout),
+        "64x48",
+        "the full raw image, not the preview"
+    );
+}
+
+#[test]
+fn raw_falls_back_to_the_embedded_preview() {
+    require!("simple_dcraw", "convert", "identify");
+    let dir = tempfile::tempdir().unwrap();
+    let raw = Raw::with_tools(
+        vec![RawTool::DcrawEmu(failing_developer(dir.path()))],
+        which("simple_dcraw"),
+        which("convert"),
+    );
+    let registry = Registry::new(vec![Box::new(raw), Box::new(ImageMagick::detect())]);
+    let (out, ext, _w) = convert_with(&registry, &preview_dng(), "dng", "jpg", &Options::default());
+    assert_eq!(ext, "jpg");
+    let size = Command::new("identify")
+        .args(["-format", "%wx%h"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&size.stdout),
+        "32x24",
+        "the embedded preview"
+    );
+}
+
+#[test]
+fn raw_without_preview_gives_a_clear_error() {
+    require!("convert");
+    let dir = tempfile::tempdir().unwrap();
+    let raw = Raw::with_tools(
+        vec![RawTool::DcrawEmu(failing_developer(dir.path()))],
+        None,
+        which("convert"),
+    );
+    let registry = Registry::new(vec![Box::new(raw), Box::new(ImageMagick::detect())]);
+    let plan = registry.plan("raf", "jpg").unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let err = registry
+        .execute(&plan, &preview_dng(), work.path(), &Options::default())
+        .unwrap_err();
+    let msg = err.to_string();
+    assert!(
+        msg.contains("may not support this camera") && msg.contains("Cannot decode"),
+        "{msg}"
+    );
+    assert!(
+        matches!(err, akarbox_core::Error::Unsupported(_)),
+        "a 422, not a 500"
     );
 }
