@@ -188,8 +188,19 @@ pub fn detect_format(file_name: &str, header: &[u8]) -> Option<&'static Format> 
         // Some containers are shared by several formats (an `.m4a` *is* an MP4
         // file). If the extension is a sibling of what we sniffed, trust the user.
         Some(named) if crate::sniff::same_family(named.ext, sniffed) => Some(named),
+        // An extension we don't know, on a file that is "a TIFF inside", is
+        // almost always a camera RAW format we don't support (Nikon .nrw,
+        // Pentax .pef, Samsung .srw, ...). Treating it as a plain TIFF would
+        // give a broken result, so say it's unsupported instead.
+        None if sniffed == "tiff" && has_extension(file_name) => None,
         _ => Format::get(sniffed),
     }
+}
+
+fn has_extension(file_name: &str) -> bool {
+    Path::new(file_name)
+        .extension()
+        .is_some_and(|e| !e.is_empty())
 }
 
 // Unit tests live right next to the code. Run them with `cargo test`.
@@ -226,6 +237,26 @@ mod tests {
         assert_eq!(detect_format("DSC0001.NEF", tiff).unwrap().ext, "nef");
         assert_eq!(detect_format("photo.dng", tiff).unwrap().ext, "dng");
         assert_eq!(detect_format("scan.tif", tiff).unwrap().ext, "tiff");
+    }
+
+    #[test]
+    fn unknown_tiff_based_raw_is_not_a_tiff() {
+        let tiff = b"II*\0\x08\0\0\0";
+        assert!(
+            detect_format("DSCN0001.NRW", tiff).is_none(),
+            "Nikon NRW is unsupported"
+        );
+        assert!(detect_format("IMGP0001.pef", tiff).is_none());
+        // A real TIFF, or a file with no extension at all, is still a TIFF.
+        assert_eq!(detect_format("scan.tif", tiff).unwrap().ext, "tiff");
+        assert_eq!(detect_format("scan", tiff).unwrap().ext, "tiff");
+        // Other formats with an odd extension are still recognised by content.
+        assert_eq!(
+            detect_format("photo.jfif", b"\xFF\xD8\xFF\xE0")
+                .unwrap()
+                .ext,
+            "jpg"
+        );
     }
 
     #[test]

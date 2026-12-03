@@ -545,3 +545,8 @@ table.formats { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
   .upscale-result { grid-template-columns: 1fr; }
   .upscale-controls { padding: 16px 16px 0; }
 }
+
+/* A file AkarBox can't handle: a plain sentence under its name. */
+.unsupported { color: var(--danger); }
+.unsupported strong { font-weight: 600; }
+.row:has(.unsupported) .thumb { border-color: var(--danger); }

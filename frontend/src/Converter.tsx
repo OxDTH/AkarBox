@@ -5,7 +5,7 @@ import { choicesFromTargets, Dropdown, FormatPanel, FormatPicker, type Choice } 
 import { Chevron, ConvertArrows, FileIcon } from "./icons";
 import { useMediaInfo } from "./media";
 import { groupsFor, hasOptions, OptionsFields } from "./OptionsPanel";
-import { formatBytes, newId, runLimited, saveBlob, sizeChange, zipBlobs } from "./util";
+import { extensionLabel, formatBytes, isUnsupportedError, newId, runLimited, saveBlob, sizeChange, unsupportedText, zipBlobs } from "./util";
 
 /** How many files convert at the same time. */
 const PARALLEL = 2;
@@ -21,6 +21,8 @@ interface Item {
   upload: number;
   result?: { blob: Blob; url: string; fileName: string; size: number };
   error?: string;
+  /** The file type can't be converted at all (shown as "Not supported"). */
+  unsupported?: boolean;
 }
 
 /** Settings for a converter that is embedded in another page (PDF tools). */
@@ -64,10 +66,18 @@ export function Converter({ info, preset, withHero, acceptPaste }: { info: Info 
             targets,
             target: targets.some((t) => t.format.ext === ext) ? ext! : null,
             status: targets.length ? "ready" : "error",
-            error: targets.length ? undefined : `AkarBox can't convert ${format.name} files yet.`,
+            unsupported: targets.length === 0,
+            error: targets.length ? undefined : unsupportedText(item.file.name, `${format.name} files`),
           });
         })
-        .catch((e: Error) => update(item.id, { status: "error", error: e.message }));
+        .catch((e: Error) =>
+          update(
+            item.id,
+            isUnsupportedError(e.message)
+              ? { status: "error", unsupported: true, error: unsupportedText(item.file.name) }
+              : { status: "error", error: e.message },
+          ),
+        );
     }
   }
 
@@ -322,14 +332,19 @@ function Row({ item, lockTarget, onPick, onSettings, onRemove }: { item: Item; l
   return (
     <li className={"row" + (item.status === "done" ? " done" : "")}>
       <div className="thumb" aria-hidden="true">
-        {thumb ? <img src={thumb} alt="" width={44} height={44} /> : <span className="code">{item.format?.ext ?? "…"}</span>}
+        {thumb ? <img src={thumb} alt="" width={44} height={44} /> : <span className="code">{item.format?.ext ?? (item.unsupported ? extensionLabel(item.file.name).slice(1) || "?" : "…")}</span>}
       </div>
       <div className="row-main">
         <span className="name">{item.file.name}</span>
         <span className="muted small">
           {item.result ? sizeChange(item.file.size, item.result.size) : [formatBytes(item.file.size), meta].filter(Boolean).join(" · ")}
         </span>
-        {item.status === "error" && item.error && <span className="error-text small">{item.error}</span>}
+        {item.status === "error" && item.error && item.unsupported && (
+          <span className="unsupported small" role="note">
+            <strong>Not supported.</strong> {item.error}
+          </span>
+        )}
+        {item.status === "error" && item.error && !item.unsupported && <span className="error-text small">{item.error}</span>}
       </div>
       <div className="row-controls">
         {item.status === "detecting" && <span className="muted small">Reading file</span>}

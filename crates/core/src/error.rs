@@ -7,7 +7,9 @@ use std::path::PathBuf;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("unknown or unsupported file format: {0:?}")]
+    /// Shown to people, so it is phrased for them: "DSCN0001.NRW: this file
+    /// type isn't supported yet".
+    #[error("{0}: this file type isn't supported yet")]
     UnknownFormat(String),
 
     #[error("no conversion path from {from} to {to}")]

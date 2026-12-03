@@ -94,3 +94,18 @@ export async function runLimited<T>(items: T[], limit: number, task: (item: T) =
   };
   await Promise.all(Array.from({ length: Math.min(limit, queue.length) }, worker));
 }
+
+/** "photo.NRW" -> ".NRW"; no extension -> "". */
+export function extensionLabel(fileName: string): string {
+  const m = /\.([^./\\]+)$/.exec(fileName);
+  return m ? "." + m[1].toUpperCase() : "";
+}
+
+/** The plain-language line shown under a file AkarBox can't handle. */
+export function unsupportedText(fileName: string, formatName?: string): string {
+  const what = formatName ?? (extensionLabel(fileName) ? `${extensionLabel(fileName)} files` : "this type of file");
+  return `AkarBox can't convert ${what} yet.`;
+}
+
+/** True when the server said it doesn't know this file type. */
+export const isUnsupportedError = (message: string) => /isn't supported yet/.test(message);

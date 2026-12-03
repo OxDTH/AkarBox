@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { detect, upscale, type Format, type Info } from "./api";
 import { DropBox, Notice, Progress, usePasteFiles } from "./components";
 import { useMediaInfo } from "./media";
-import { formatBytes, sizeChange } from "./util";
+import { formatBytes, isUnsupportedError, sizeChange, unsupportedText } from "./util";
 
 type Mode = "photo" | "art";
 type Job =
@@ -47,7 +47,8 @@ export function Upscale({ info }: { info: Info | null }) {
       setFile(f);
       setFormat(format);
     } catch (e) {
-      setNotImage((e as Error).message);
+      const message = (e as Error).message;
+      setNotImage(isUnsupportedError(message) ? `Not supported. ${unsupportedText(f.name)}` : message);
     }
   }
 
