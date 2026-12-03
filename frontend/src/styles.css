@@ -550,3 +550,26 @@ table.formats { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
 .unsupported { color: var(--danger); }
 .unsupported strong { font-weight: 600; }
 .row:has(.unsupported) .thumb { border-color: var(--danger); }
+
+/* --- Bulk selection --------------------------------------------------------- */
+.bulk-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding: 8px 20px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.bulk-count { font-weight: 500; font-size: 0.92rem; }
+.bulk-filters { display: flex; gap: 12px; font-size: 0.88rem; }
+.bulk-filters .link:disabled { opacity: 0.45; text-decoration: none; }
+.row-check { display: inline-grid; place-items: center; width: 24px; height: 44px; cursor: pointer; }
+.row-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.row.checkable { grid-template-columns: 24px 44px minmax(0, 1fr) auto; }
+.row.selected { background: var(--accent-soft); }
+@media (max-width: 640px) {
+  .bulk-bar { padding: 8px 16px 12px; }
+  .bulk-bar .spacer { flex-basis: 100%; height: 0; }
+  .row.checkable { grid-template-columns: 24px 44px minmax(0, 1fr); }
+}
+.bulk-filters .link { border: 0; background: none; padding: 4px 2px; min-height: 32px; color: var(--accent-text); font: inherit; text-decoration: underline; text-underline-offset: 3px; }

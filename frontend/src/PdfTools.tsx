@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { mergePdfs, splitPdf, type Info, type Result } from "./api";
 import { DropBox, Notice, Progress, useFileDrop, useFilePicker } from "./components";
 import { Converter } from "./Converter";
-import { formatBytes, isPdf, newId, sizeChange } from "./util";
+import { formatBytes, isPdf, newId, runLimited, saveBlob, sizeChange, zipBlobs } from "./util";
 
 export type PdfTool = "merge" | "split" | "compress" | "images";
 
@@ -116,6 +116,7 @@ function usePdfInput(onPdfs: (files: File[]) => void, multiple: boolean) {
 
 function Merge() {
   const [pdfs, setPdfs] = useState<{ id: string; file: File }[]>([]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [dragging, setDragging] = useState<number | null>(null);
   const job = useJob();
   const working = job.state.kind === "working";
@@ -135,6 +136,12 @@ function Merge() {
     job.reset();
   }
 
+  function removeMany(ids: Set<string>) {
+    setPdfs((cur) => cur.filter((p) => !ids.has(p.id)));
+    setSelected((sel) => new Set([...sel].filter((id) => !ids.has(id))));
+    job.reset();
+  }
+
   return (
     <>
       {picker.input}
@@ -143,11 +150,28 @@ function Merge() {
         <DropBox title="Merge PDFs into one" hint="Select two or more. You can put them in order next." button="Select PDFs" accept=".pdf,application/pdf" onFiles={take} />
       ) : (
         <section className={"queue frame" + (drop.over ? " over" : "")} {...drop.handlers} aria-label="PDFs to merge, in order">
+          {pdfs.length > 1 && (
+            <SelectionBar
+              total={pdfs.length}
+              ticked={selected.size}
+              busy={working}
+              onAll={(on) => setSelected(on ? new Set(pdfs.map((p) => p.id)) : new Set())}
+            >
+              {selected.size > 0 && (
+                <button className="button small quiet" onClick={() => removeMany(selected)} disabled={working}>
+                  Remove selected
+                </button>
+              )}
+              <button className="button small quiet" onClick={() => removeMany(new Set(pdfs.map((p) => p.id)))} disabled={working}>
+                Clear all
+              </button>
+            </SelectionBar>
+          )}
           <ol className="rows">
             {pdfs.map(({ id, file }, i) => (
               <li
                 key={id}
-                className={"row" + (dragging === i ? " dragging" : "")}
+                className={"row" + (pdfs.length > 1 ? " checkable" : "") + (selected.has(id) ? " selected" : "") + (dragging === i ? " dragging" : "")}
                 draggable={!working}
                 onDragStart={() => setDragging(i)}
                 onDragOver={(e) => {
@@ -160,6 +184,7 @@ function Merge() {
                 }}
                 onDragEnd={() => setDragging(null)}
               >
+                {pdfs.length > 1 && <RowCheck label={file.name} checked={selected.has(id)} onToggle={() => setSelected(toggled(selected, id))} />}
                 <div className="thumb" aria-hidden="true">
                   <span className="code">{i + 1}</span>
                 </div>
@@ -178,15 +203,7 @@ function Merge() {
                       <path d="M4 6l4 4 4-4" />
                     </svg>
                   </button>
-                  <button
-                    className="icon-button"
-                    aria-label={`Remove ${file.name}`}
-                    disabled={working}
-                    onClick={() => {
-                      setPdfs((cur) => cur.filter((p) => p.id !== id));
-                      job.reset();
-                    }}
-                  >
+                  <button className="icon-button" aria-label={`Remove ${file.name}`} disabled={working} onClick={() => removeMany(new Set([id]))}>
                     <svg viewBox="0 0 16 16" aria-hidden="true">
                       <path d="M3 3l10 10M13 3L3 13" />
                     </svg>
@@ -212,65 +229,201 @@ function Merge() {
   );
 }
 
+interface SplitItem {
+  id: string;
+  file: File;
+  status: "ready" | "working" | "done" | "error";
+  upload: number;
+  result?: { blob: Blob; url: string; fileName: string };
+  error?: string;
+}
+
+/** Keep the same pages from one or several PDFs. */
 function Split() {
-  const [file, setFile] = useState<File | null>(null);
+  const [items, setItems] = useState<SplitItem[]>([]);
   const [pages, setPages] = useState("");
-  const job = useJob();
-  const working = job.state.kind === "working";
-  const { rejected, take, picker, drop } = usePdfInput(([f]) => {
-    setFile(f);
-    job.reset();
-  }, false);
+  const [zipping, setZipping] = useState(false);
+  const abort = useRef<AbortController | null>(null);
+  const update = (id: string, patch: Partial<SplitItem>) => setItems((list) => list.map((it) => (it.id === id ? { ...it, ...patch } : it)));
+  const { rejected, take, picker, drop } = usePdfInput((files) => {
+    setItems((cur) => [...cur, ...files.map((file) => ({ id: newId(), file, status: "ready" as const, upload: 0 }))]);
+  }, true);
+
+  // Free download memory when the page goes away.
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  useEffect(() => () => itemsRef.current.forEach((it) => it.result && URL.revokeObjectURL(it.result.url)), []);
+
+  /** A new page range makes earlier results stale. */
+  function resetResults() {
+    setItems((list) =>
+      list.map((it) => {
+        if (it.result) URL.revokeObjectURL(it.result.url);
+        return it.status === "working" ? it : { ...it, status: "ready", result: undefined, error: undefined };
+      }),
+    );
+  }
+
+  function remove(id: string) {
+    const it = items.find((x) => x.id === id);
+    if (it?.result) URL.revokeObjectURL(it.result.url);
+    setItems((list) => list.filter((x) => x.id !== id));
+  }
+
+  async function run() {
+    const controller = new AbortController();
+    abort.current = controller;
+    const todo = items.filter((it) => it.status !== "done");
+    await runLimited(todo, 2, async (it) => {
+      if (controller.signal.aborted) return;
+      update(it.id, { status: "working", upload: 0, error: undefined });
+      try {
+        const { blob, fileName } = await splitPdf(it.file, pages, (upload) => update(it.id, { upload }), controller.signal);
+        update(it.id, { status: "done", result: { blob, fileName, url: URL.createObjectURL(blob) } });
+      } catch (e) {
+        update(it.id, (e as Error).name === "AbortError" ? { status: "ready" } : { status: "error", error: (e as Error).message });
+      }
+    });
+  }
+
+  async function downloadAll() {
+    setZipping(true);
+    try {
+      const done = items.filter((it) => it.result).map((it) => ({ name: it.result!.fileName, blob: it.result!.blob }));
+      saveBlob(await zipBlobs(done), "akarbox-pages.zip");
+    } finally {
+      setZipping(false);
+    }
+  }
+
+  const working = items.some((it) => it.status === "working");
+  const done = items.filter((it) => it.status === "done").length;
+  const todo = items.filter((it) => it.status !== "done").length;
 
   return (
     <>
       {picker.input}
-      {rejected.length > 0 && <Notice kind="error">{rejected[0]} isn't a PDF.</Notice>}
-      {!file ? (
-        <DropBox title="Keep only the pages you need" hint="Select one PDF, then type the pages to keep." button="Select a PDF" accept=".pdf,application/pdf" multiple={false} onFiles={take} />
+      {rejected.length > 0 && <Notice kind="error">Skipped, not a PDF: {rejected.join(", ")}</Notice>}
+      {items.length === 0 ? (
+        <DropBox
+          title="Keep only the pages you need"
+          hint="Select one or more PDFs, then type the pages to keep from each."
+          button="Select PDFs"
+          accept=".pdf,application/pdf"
+          onFiles={take}
+        />
       ) : (
-        <section className="queue frame" {...drop.handlers}>
-          <div className="row">
-            <div className="thumb" aria-hidden="true">
-              <span className="code">pdf</span>
-            </div>
-            <div className="row-main">
-              <span className="name">{file.name}</span>
-              <span className="muted small">{formatBytes(file.size)}</span>
-            </div>
-            <div className="row-controls">
-              <button className="button quiet" onClick={picker.open} disabled={working}>
-                Choose another
-              </button>
-            </div>
-          </div>
+        <section className={"queue frame" + (drop.over ? " over" : "")} {...drop.handlers} aria-label="PDFs to take pages from">
+          <ul className="rows">
+            {items.map((it) => (
+              <li key={it.id} className={"row" + (it.status === "done" ? " done" : "")}>
+                <div className="thumb" aria-hidden="true">
+                  <span className="code">pdf</span>
+                </div>
+                <div className="row-main">
+                  <span className="name">{it.file.name}</span>
+                  <span className="muted small">{it.result ? sizeChange(it.file.size, it.result.blob.size) : formatBytes(it.file.size)}</span>
+                  {it.status === "error" && it.error && <span className="error-text small">{it.error}</span>}
+                </div>
+                <div className="row-controls">
+                  {it.status === "working" && <Progress upload={it.upload} label={false} />}
+                  {it.result && (
+                    <a className="button primary" href={it.result.url} download={it.result.fileName}>
+                      Download
+                    </a>
+                  )}
+                  <button className="icon-button" aria-label={`Remove ${it.file.name}`} disabled={it.status === "working"} onClick={() => remove(it.id)}>
+                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                      <path d="M3 3l10 10M13 3L3 13" />
+                    </svg>
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
           <form
             className="split-form"
             onSubmit={(e) => {
               e.preventDefault();
-              if (pages.trim()) job.run((p, s) => splitPdf(file, pages, p, s));
+              if (pages.trim()) run();
             }}
           >
             <label className="field" htmlFor="split-pages">
-              <span>Pages to keep</span>
+              <span>Pages to keep{items.length > 1 ? " from each PDF" : ""}</span>
               <input
                 id="split-pages"
                 placeholder="1-3, 5, 8-end"
                 value={pages}
                 onChange={(e) => {
                   setPages(e.target.value);
-                  if (!working) job.reset();
+                  if (!working) resetResults();
                 }}
               />
               <span className="muted small">Commas between pages, a dash for ranges, “end” for the last page.</span>
             </label>
-            <button className="button primary" type="submit" disabled={!pages.trim() || working}>
-              Extract pages
+            <button className="button primary" type="submit" disabled={!pages.trim() || working || todo === 0}>
+              {items.length > 1 ? `Extract from ${todo} PDFs` : "Extract pages"}
             </button>
           </form>
+          <div className="queue-actions">
+            <button className="button" onClick={picker.open} disabled={working}>
+              Add more PDFs
+            </button>
+            <span className="spacer" />
+            {working && (
+              <button className="button" onClick={() => abort.current?.abort()}>
+                Cancel
+              </button>
+            )}
+            {!working && (
+              <button className="button quiet" onClick={() => setItems([])}>
+                Clear all
+              </button>
+            )}
+            {done > 1 && (
+              <button className="button" onClick={downloadAll} disabled={zipping}>
+                {zipping ? "Zipping" : "Download all as ZIP"}
+              </button>
+            )}
+          </div>
         </section>
       )}
-      <JobResult job={job} before={file?.size} />
     </>
+  );
+}
+
+function toggled(set: Set<string>, id: string): Set<string> {
+  const next = new Set(set);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  return next;
+}
+
+function RowCheck({ label, checked, onToggle }: { label: string; checked: boolean; onToggle: () => void }) {
+  return (
+    <label className="row-check">
+      <input type="checkbox" checked={checked} onChange={onToggle} />
+      <span className="sr-only">Select {label}</span>
+    </label>
+  );
+}
+
+/** "Select all" checkbox, a count, and whatever actions the page adds. */
+function SelectionBar({ total, ticked, busy, onAll, children }: { total: number; ticked: number; busy: boolean; onAll: (on: boolean) => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const all = ticked === total;
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = ticked > 0 && !all;
+  }, [ticked, all]);
+  return (
+    <div className="bulk-bar" role="toolbar" aria-label="Selected PDFs">
+      <label className="row-check">
+        <input ref={ref} type="checkbox" checked={all} onChange={() => onAll(!all)} disabled={busy} />
+        <span className="sr-only">Select all PDFs</span>
+      </label>
+      <span className="bulk-count">{ticked ? `${ticked} of ${total} selected` : `${total} PDFs`}</span>
+      <span className="spacer" />
+      {children}
+    </div>
   );
 }
